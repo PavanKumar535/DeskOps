@@ -7,12 +7,13 @@ import morgan from "morgan";
 import healthRoutes from "./routes/health.routes";
 import authRoutes from "./routes/auth.routes";
 import tenantRoutes from "./routes/tenant.routes";
+import docsRoutes from "./docs/docs.routes";
 import { errorHandler } from "./middleware/errorHandler";
 import { sendError } from "./utils/apiResponse";
 
 const app = express();
 
-// Security headers
+// Security headers - default strict Helmet for all application routes
 app.use(helmet());
 
 // CORS configuration
@@ -41,8 +42,9 @@ if (process.env.NODE_ENV !== "test") {
 // Body parser
 app.use(express.json());
 
-// Top-level health checks
+// Top-level health checks and API documentation
 app.use(healthRoutes);
+app.use(docsRoutes);
 
 // Versioned API routes
 app.use("/api/v1/auth", authRoutes);
