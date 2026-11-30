@@ -1,0 +1,445 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "DeskOps Service Desk API",
+    "version": "1.0.0",
+    "description": "DeskOps multi-tenant service desk platform API with SLA engine, role-based store access controls (FR-1.08), duplicate ticket merging (CR-1), and async thumbnail processing."
+  },
+  "servers": [
+    {
+      "url": "/api/v1",
+      "description": "API v1 base"
+    },
+    {
+      "url": "/",
+      "description": "Root server"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean", "example": false },
+          "error": { "type": "string", "example": "Invalid credentials or unauthorized" },
+          "details": { "type": "object" }
+        }
+      },
+      "SuccessResponse": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean", "example": true },
+          "message": { "type": "string", "example": "Operation completed successfully" },
+          "data": { "type": "object" }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": { "type": "string", "format": "email", "example": "admin@acme.com" },
+          "password": { "type": "string", "example": "AdminPass123!" }
+        }
+      },
+      "CreateTicketRequest": {
+        "type": "object",
+        "required": ["title", "description", "category", "priority", "propertyId", "unitId"],
+        "properties": {
+          "title": { "type": "string", "example": "AC unit leaking water" },
+          "description": { "type": "string", "example": "Water dripping steadily from ceiling mount in main hall" },
+          "category": { "type": "string", "enum": ["PLUMBING", "ELECTRICAL", "HVAC", "STRUCTURAL", "APPLIANCE", "OTHER"], "example": "HVAC" },
+          "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"], "example": "HIGH" },
+          "propertyId": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid" }
+        }
+      },
+      "TriageTicketRequest": {
+        "type": "object",
+        "required": ["priority"],
+        "properties": {
+          "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"], "example": "HIGH" },
+          "internalNotes": { "type": "string", "example": "Escalated for immediate technician dispatch" }
+        }
+      },
+      "AssignTicketRequest": {
+        "type": "object",
+        "required": ["technicianId"],
+        "properties": {
+          "technicianId": { "type": "string", "format": "uuid" },
+          "expectedVersion": { "type": "integer", "example": 1, "description": "Optimistic concurrency lock version" }
+        }
+      },
+      "UpdateTicketStatusRequest": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": { "type": "string", "enum": ["IN_PROGRESS", "ON_HOLD", "CANCELLED"] },
+          "reason": { "type": "string", "example": "Waiting for HVAC replacement valve" }
+        }
+      },
+      "ResolveTicketRequest": {
+        "type": "object",
+        "required": ["resolutionNotes"],
+        "properties": {
+          "resolutionNotes": { "type": "string", "example": "Replaced drain pan and cleared blockage." }
+        }
+      },
+      "ReopenTicketRequest": {
+        "type": "object",
+        "required": ["reason"],
+        "properties": {
+          "reason": { "type": "string", "example": "Water leak recurring upon switching unit back on" }
+        }
+      },
+      "MergeTicketRequest": {
+        "type": "object",
+        "required": ["duplicateTicketId"],
+        "properties": {
+          "duplicateTicketId": { "type": "string", "format": "uuid", "description": "ID of duplicate ticket to close and merge into target" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Liveness Probe",
+        "description": "Returns 200 when API server process is alive.",
+        "responses": {
+          "200": { "description": "API is alive" }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "summary": "Readiness Probe",
+        "description": "Verifies database connection and returns 200 when ready to accept traffic.",
+        "responses": {
+          "200": { "description": "API is ready" },
+          "503": { "description": "Database unreachable" }
+        }
+      }
+    },
+    "/health/db": {
+      "get": {
+        "summary": "Database Health Check",
+        "description": "Direct PostgreSQL connection test.",
+        "responses": {
+          "200": { "description": "Database connected" },
+          "500": { "description": "Database error" }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "summary": "User Login",
+        "description": "Authenticates user with email and password and sets HTTP-only JWT cookie.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Login successful" },
+          "400": { "description": "Invalid input payload" },
+          "401": { "description": "Invalid email or password" }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "summary": "User Logout",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Logged out successfully" }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "summary": "Current Authenticated User",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "User profile and permissions" },
+          "401": { "description": "Unauthenticated" }
+        }
+      }
+    },
+    "/api/v1/organisation": {
+      "get": {
+        "summary": "Organisation Details",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Current tenant organisation information" }
+        }
+      }
+    },
+    "/api/v1/properties": {
+      "get": {
+        "summary": "List Properties and Units",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "List of properties with their units in organisation" }
+        }
+      }
+    },
+    "/api/v1/technicians": {
+      "get": {
+        "summary": "List Technicians",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "List of available technicians in organisation" }
+        }
+      }
+    },
+    "/api/v1/tickets": {
+      "post": {
+        "summary": "Create Ticket",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateTicketRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Ticket created successfully" },
+          "400": { "description": "Invalid ticket data" }
+        }
+      },
+      "get": {
+        "summary": "List Tickets",
+        "description": "Lists tickets for current organisation. Enforces FR-1.08: Store Managers (STAFF) only receive tickets belonging to their assigned store.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string" } },
+          { "name": "priority", "in": "query", "schema": { "type": "string" } },
+          { "name": "propertyId", "in": "query", "schema": { "type": "string" } },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 20 } }
+        ],
+        "responses": {
+          "200": { "description": "List of tickets with pagination metadata" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}": {
+      "get": {
+        "summary": "Get Ticket by ID",
+        "description": "Fetches ticket details. Enforces FR-1.08 store access isolation.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Ticket record with relations" },
+          "403": { "description": "Store access violation" },
+          "404": { "description": "Ticket not found or cross-tenant" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/triage": {
+      "post": {
+        "summary": "Triage Ticket",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TriageTicketRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Ticket triaged" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/assign": {
+      "post": {
+        "summary": "Assign Ticket to Technician",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AssignTicketRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Ticket assigned" },
+          "409": { "description": "Concurrency conflict (version mismatch)" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/status": {
+      "patch": {
+        "summary": "Update Ticket Status",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateTicketStatusRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Status updated" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/resolve": {
+      "post": {
+        "summary": "Resolve Ticket",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ResolveTicketRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Ticket marked resolved" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/close": {
+      "post": {
+        "summary": "Close Ticket",
+        "description": "Closes resolved or open ticket. Enforces FR-1.08: Store Managers can only close tickets for their assigned store.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Ticket closed successfully" },
+          "403": { "description": "Store access violation" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/reopen": {
+      "post": {
+        "summary": "Reopen Closed Ticket",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ReopenTicketRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Ticket reopened" },
+          "400": { "description": "Reopening window expired" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/merge": {
+      "post": {
+        "summary": "Merge Duplicate Ticket (CR-1)",
+        "description": "Merges duplicate ticket into target ticket, closing duplicate and transferring comments and watchers.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "description": "Target ticket ID", "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MergeTicketRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Tickets merged successfully" },
+          "400": { "description": "Tickets cannot be merged (different organisations or same ticket)" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/events": {
+      "get": {
+        "summary": "Ticket Event History",
+        "description": "Returns chronological audit trail of all lifecycle events and state transitions for ticket.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Chronological audit events" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/attachments/upload-url": {
+      "post": {
+        "summary": "Generate Pre-signed Upload URL",
+        "description": "Initializes Supabase storage upload for ticket attachment.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Pre-signed upload URL" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/attachments/complete": {
+      "post": {
+        "summary": "Complete Attachment Upload",
+        "description": "Validates uploaded attachment in Supabase storage and enqueues thumbnail worker job in Redis/BullMQ.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Attachment registered and thumbnail job enqueued" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/attachments/{attachmentId}/download-url": {
+      "get": {
+        "summary": "Get Secure Download URL",
+        "description": "Returns pre-signed download and thumbnail URL for ticket attachment.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "attachmentId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Secure signed download URL" }
+        }
+      }
+    }
+  }
+}

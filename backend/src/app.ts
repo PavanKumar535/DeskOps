@@ -7,13 +7,25 @@ import morgan from "morgan";
 import healthRoutes from "./routes/health.routes";
 import authRoutes from "./routes/auth.routes";
 import tenantRoutes from "./routes/tenant.routes";
+import docsRoutes from "./docs/docs.routes";
 import { errorHandler } from "./middleware/errorHandler";
 import { sendError } from "./utils/apiResponse";
 
 const app = express();
 
-// Security headers
-app.use(helmet());
+// Security headers with CSP relaxed for Swagger UI CDN on /docs
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", "https://unpkg.com"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://unpkg.com"],
+        imgSrc: ["'self'", "data:", "https://unpkg.com"],
+      },
+    },
+  })
+);
 
 // CORS configuration
 const corsOrigin = process.env.CORS_ORIGIN || "*";
@@ -41,8 +53,9 @@ if (process.env.NODE_ENV !== "test") {
 // Body parser
 app.use(express.json());
 
-// Top-level health checks
+// Top-level health checks and API documentation
 app.use(healthRoutes);
+app.use(docsRoutes);
 
 // Versioned API routes
 app.use("/api/v1/auth", authRoutes);
