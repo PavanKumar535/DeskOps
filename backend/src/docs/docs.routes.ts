@@ -1,7 +1,18 @@
 import { Router } from "express";
+import helmet from "helmet";
 import openapiSpec from "./openapi.json";
 
 const router = Router();
+
+// Route-scoped Content Security Policy for Swagger UI assets on /docs
+const swaggerCsp = helmet.contentSecurityPolicy({
+  directives: {
+    defaultSrc: ["'self'"],
+    scriptSrc: ["'self'", "'unsafe-inline'", "https://unpkg.com"],
+    styleSrc: ["'self'", "'unsafe-inline'", "https://unpkg.com"],
+    imgSrc: ["'self'", "data:", "https://unpkg.com"],
+  },
+});
 
 // Serve the raw OpenAPI JSON specification
 router.get("/openapi.json", (req, res) => {
@@ -14,8 +25,8 @@ router.get("/docs/json", (req, res) => {
   res.json(openapiSpec);
 });
 
-// Serve interactive Swagger UI documentation using CDN
-router.get("/docs", (req, res) => {
+// Serve interactive Swagger UI documentation using CDN with scoped CSP
+router.get("/docs", swaggerCsp, (req, res) => {
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>

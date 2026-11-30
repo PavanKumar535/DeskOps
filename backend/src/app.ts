@@ -13,19 +13,8 @@ import { sendError } from "./utils/apiResponse";
 
 const app = express();
 
-// Security headers with CSP relaxed for Swagger UI CDN on /docs
-app.use(
-  helmet({
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", "https://unpkg.com"],
-        styleSrc: ["'self'", "'unsafe-inline'", "https://unpkg.com"],
-        imgSrc: ["'self'", "data:", "https://unpkg.com"],
-      },
-    },
-  })
-);
+// Security headers - default strict Helmet for all application routes
+app.use(helmet());
 
 // CORS configuration
 const corsOrigin = process.env.CORS_ORIGIN || "*";
