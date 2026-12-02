@@ -10,6 +10,7 @@ import tenantRoutes from "./routes/tenant.routes";
 import docsRoutes from "./docs/docs.routes";
 import { errorHandler } from "./middleware/errorHandler";
 import { sendError } from "./utils/apiResponse";
+import inboundEmailRoutes from "./routes/inbound-email.routes";
 
 const app = express();
 
@@ -47,6 +48,7 @@ app.use(healthRoutes);
 app.use(docsRoutes);
 
 // Versioned API routes
+app.use("/api/v1/webhooks/inbound-email", inboundEmailRoutes);
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1", tenantRoutes);
 

@@ -1,9 +1,25 @@
 import React, { useState, useEffect } from "react";
+import { io } from "socket.io-client";
 import type { User, Ticket, TicketEvent } from "../../api";
 import { apiRequest } from "../../api";
 import { TicketTimeline } from "./TicketTimeline";
 import { AssignModal } from "./AssignModal";
 import { TicketAttachments } from "./TicketAttachments";
+
+type CommentVisibility = "PUBLIC" | "INTERNAL";
+
+interface TicketComment {
+  id: string;
+  message: string;
+  visibility: CommentVisibility;
+  createdAt: string;
+  author: {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+  };
+}
 
 interface TicketDetailProps {
   ticketId: string;
@@ -44,10 +60,51 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
   const [showMergeModal, setShowMergeModal] = useState(false);
   const [duplicateTicketId, setDuplicateTicketId] = useState("");
 
+  // Ticket comments
+  const [comments, setComments] = useState<TicketComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentMessage, setCommentMessage] = useState("");
+  const [commentVisibility, setCommentVisibility] =
+    useState<CommentVisibility>("PUBLIC");
+  const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+
+  const canCreateInternal = user.role !== "RESIDENT";
+
   useEffect(() => {
     fetchTicketDetails();
     fetchEvents();
+    fetchComments();
   }, [ticketId]);
+
+  // Real-time updates for the currently open ticket
+useEffect(() => {
+  if (!token) return;
+
+  const rawSocketUrl = import.meta.env.VITE_API_URL || "http://localhost:5001";
+  const socket = io(rawSocketUrl.replace(/\/$/, ""), {
+    auth: { token },
+    reconnection: true,
+    reconnectionAttempts: 10,
+    reconnectionDelay: 1000,
+  });
+
+  socket.on("ticket:changed", (event: { ticketId: string }) => {
+    if (event.ticketId === ticketId) {
+      fetchTicketDetails();
+      fetchEvents();
+      fetchComments();
+    }
+  });
+
+  socket.on("connect_error", (err) => {
+    console.error("Ticket real-time connection error:", err.message);
+  });
+
+  return () => {
+    socket.disconnect();
+  };
+}, [ticketId, token]);
 
   const fetchTicketDetails = async () => {
     setLoading(true);
@@ -96,8 +153,77 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
     }
   };
 
+  // Fetch ticket comments
+  const fetchComments = async () => {
+    setCommentsLoading(true);
+    setCommentsError(null);
+
+    try {
+      const res = await apiRequest<{ comments: TicketComment[] }>(
+        `/api/v1/tickets/${ticketId}/comments`,
+        {},
+        token,
+      );
+
+      if (res.success && res.data?.comments) {
+        setComments(res.data.comments);
+      } else {
+        setCommentsError(res.error || "Failed to load comments");
+      }
+    } catch (err: any) {
+      setCommentsError(err.message || "Failed to load comments");
+    } finally {
+      setCommentsLoading(false);
+    }
+  };
+
+  // Submit a comment
+  const handleCommentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    const message = commentMessage.trim();
+
+    if (!message) {
+      setCommentsError("Please enter a comment.");
+      return;
+    }
+
+    setCommentSubmitting(true);
+    setCommentsError(null);
+
+    try {
+      const res = await apiRequest<{ comment: TicketComment }>(
+        `/api/v1/tickets/${ticketId}/comments`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            message,
+            visibility: canCreateInternal ? commentVisibility : "PUBLIC",
+          }),
+        },
+        token,
+      );
+
+      if (res.success && res.data?.comment) {
+        setCommentMessage("");
+        setCommentVisibility("PUBLIC");
+        await fetchComments();
+      } else {
+        setCommentsError(res.error || "Failed to post comment");
+      }
+    } catch (err: any) {
+      setCommentsError(err.message || "Failed to post comment");
+    } finally {
+      setCommentSubmitting(false);
+    }
+  };
+
   const handleRefresh = async () => {
-    await Promise.all([fetchTicketDetails(), fetchEvents()]);
+    await Promise.all([
+      fetchTicketDetails(),
+      fetchEvents(),
+      fetchComments(),
+    ]);
 
     if (onTicketUpdated) {
       onTicketUpdated();
@@ -263,7 +389,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
     }
   };
 
-  // 6. CR-1: Merge duplicate ticket into current original ticket
+  // 6. Merge duplicate ticket into current original ticket
   const handleMergeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -494,7 +620,6 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
         <div className="ticket-actions-toolbar">
           <span className="toolbar-label">Lifecycle Actions:</span>
 
-          {/* Triage */}
           {ticket.status === "NEW" && (
             <button
               className="btn-action btn-triage"
@@ -509,7 +634,6 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
             </button>
           )}
 
-          {/* Assign Technician */}
           {ticket.status === "TRIAGED" && (
             <button
               className="btn-action btn-assign"
@@ -520,7 +644,6 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
             </button>
           )}
 
-          {/* Start Work */}
           {(ticket.status === "ASSIGNED" || ticket.status === "ON_HOLD") && (
             <button
               className="btn-action btn-progress"
@@ -533,7 +656,6 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
             </button>
           )}
 
-          {/* Hold */}
           {ticket.status === "IN_PROGRESS" && (
             <button
               className="btn-action btn-hold"
@@ -544,7 +666,6 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
             </button>
           )}
 
-          {/* Resolve */}
           {ticket.status === "IN_PROGRESS" && (
             <button
               className="btn-action btn-resolve"
@@ -555,7 +676,6 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
             </button>
           )}
 
-          {/* Close */}
           {ticket.status === "RESOLVED" && canClose && (
             <button
               className="btn-action btn-close"
@@ -566,7 +686,6 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
             </button>
           )}
 
-          {/* Reopen */}
           {ticket.status === "CLOSED" && (
             <button
               className={`btn-action btn-reopen ${
@@ -588,7 +707,6 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
             </button>
           )}
 
-          {/* CR-1 Merge Duplicate Ticket */}
           {canMerge && (
             <button
               className="btn-action"
@@ -612,6 +730,123 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
           attachments={ticket.attachments || []}
           onUploaded={handleRefresh}
         />
+      </div>
+
+      {/* Ticket Comments */}
+      <div className="card ticket-comments-card">
+        <div className="modal-header">
+          <h3>Ticket Comments ({comments.length})</h3>
+
+          <button
+            className="btn-refresh"
+            onClick={fetchComments}
+            disabled={commentsLoading}
+          >
+            {commentsLoading ? "Loading..." : "Refresh"}
+          </button>
+        </div>
+
+        {commentsError && (
+          <div className="alert alert-error">{commentsError}</div>
+        )}
+
+        <div className="ticket-comments-list">
+          {commentsLoading && comments.length === 0 ? (
+            <p>Loading comments...</p>
+          ) : comments.length === 0 ? (
+            <p>No comments yet. Start the conversation.</p>
+          ) : (
+            comments.map((comment) => (
+              <div
+                key={comment.id}
+                className="ticket-comment-item"
+                style={{
+                  border: "1px solid #e5e7eb",
+                  borderRadius: "8px",
+                  padding: "12px",
+                  marginBottom: "12px",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                    flexWrap: "wrap",
+                    marginBottom: "8px",
+                  }}
+                >
+                  <strong>{comment.author?.name || "Unknown User"}</strong>
+
+                  <span
+                    className={
+                      comment.visibility === "INTERNAL"
+                        ? "status-tag"
+                        : "status-tag"
+                    }
+                  >
+                    {comment.visibility === "INTERNAL"
+                      ? "Internal Note"
+                      : "Public"}
+                  </span>
+                </div>
+
+                <p style={{ whiteSpace: "pre-wrap", margin: "8px 0" }}>
+                  {comment.message}
+                </p>
+
+                <small>
+                  {comment.author?.role} ·{" "}
+                  {new Date(comment.createdAt).toLocaleString()}
+                </small>
+              </div>
+            ))
+          )}
+        </div>
+
+        <form onSubmit={handleCommentSubmit}>
+          <div className="form-group">
+            <label htmlFor="comment-visibility">Comment Visibility</label>
+
+            <select
+              id="comment-visibility"
+              value={commentVisibility}
+              onChange={(e) =>
+                setCommentVisibility(e.target.value as CommentVisibility)
+              }
+              disabled={!canCreateInternal || commentSubmitting}
+            >
+              <option value="PUBLIC">Public Comment</option>
+
+              {canCreateInternal && (
+                <option value="INTERNAL">Internal Note (Staff Only)</option>
+              )}
+            </select>
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="ticket-comment">Write a comment</label>
+
+            <textarea
+              id="ticket-comment"
+              rows={4}
+              maxLength={10000}
+              placeholder="Write your message here..."
+              value={commentMessage}
+              onChange={(e) => setCommentMessage(e.target.value)}
+              disabled={commentSubmitting}
+              required
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={commentSubmitting || !commentMessage.trim()}
+          >
+            {commentSubmitting ? "Posting..." : "Post Comment"}
+          </button>
+        </form>
       </div>
 
       {/* Ticket Audit Timeline */}
@@ -825,7 +1060,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
         </div>
       )}
 
-      {/* CR-1 Merge Duplicate Ticket Modal */}
+      {/* Merge Duplicate Ticket Modal */}
       {showMergeModal && (
         <div
           className="modal-overlay"

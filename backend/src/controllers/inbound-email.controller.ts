@@ -1,0 +1,234 @@
+
+import { Request, Response } from "express";
+import prisma from "../lib/prisma";
+import {
+  UserRole,
+  TicketStatus,
+  TicketPriority,
+  CommentVisibility,
+} from "../generated/prisma/enums";
+
+const REPLY_TOKEN_REGEX = /\[TICKET-REPLY:([a-f0-9-]+)\]/i;
+
+export async function inboundEmailController(
+  req: Request,
+  res: Response
+) {
+  try {
+    const secret = process.env.INBOUND_EMAIL_WEBHOOK_SECRET;
+
+    if (!secret || req.header("x-webhook-secret") !== secret) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid webhook secret",
+      });
+    }
+
+    const {
+      organisationId,
+      providerMessageId,
+      fromEmail,
+      subject,
+      body,
+    } = req.body ?? {};
+
+    if (
+      !organisationId ||
+      !providerMessageId ||
+      !fromEmail ||
+      !subject ||
+      !body ||
+      typeof body !== "string"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Missing or invalid email fields",
+      });
+    }
+
+    const senderEmail = String(fromEmail).trim().toLowerCase();
+    const cleanSubject = String(subject).trim();
+    const cleanMessageId = String(providerMessageId).trim();
+
+    const replyMatch = cleanSubject.match(REPLY_TOKEN_REGEX);
+    const replyToken = replyMatch?.[1] ?? null;
+
+    const result = await prisma.$transaction(async (tx) => {
+      // Find the sender inside the supplied organisation.
+      const resident = await tx.user.findUnique({
+        where: {
+          email_organisationId: {
+            email: senderEmail,
+            organisationId,
+          },
+        },
+      });
+
+      if (!resident || resident.role !== UserRole.RESIDENT) {
+        throw new Error("SENDER_NOT_REGISTERED");
+      }
+
+      // Store the provider ID first. The unique constraint prevents
+      // the same provider message from being processed twice.
+      const inboundEmail = await tx.inboundEmail.create({
+        data: {
+          organisationId,
+          providerMessageId: cleanMessageId,
+          fromEmail: senderEmail,
+          subject: cleanSubject,
+          body,
+          replyToken,
+        },
+      });
+
+      // Reply to an existing ticket.
+      if (replyToken) {
+        const ticket = await tx.ticket.findFirst({
+          where: {
+            organisationId,
+            replyToken,
+          },
+        });
+
+        if (!ticket) {
+          throw new Error("TICKET_NOT_FOUND");
+        }
+
+        // Only the ticket creator or a Resident of the same unit
+        // can reply through email.
+        if (
+          ticket.createdById !== resident.id &&
+          (!resident.unitId || ticket.unitId !== resident.unitId)
+        ) {
+          throw new Error("SENDER_NOT_ALLOWED");
+        }
+
+        const comment = await tx.comment.create({
+          data: {
+            organisationId,
+            ticketId: ticket.id,
+            authorId: resident.id,
+            message: body.trim(),
+            visibility: CommentVisibility.PUBLIC,
+          },
+        });
+
+        await tx.inboundEmail.update({
+          where: { id: inboundEmail.id },
+          data: { ticketId: ticket.id },
+        });
+
+        return {
+          type: "reply",
+          ticketId: ticket.id,
+          commentId: comment.id,
+        };
+      }
+
+      // A new ticket requires a Resident with an assigned unit.
+      if (!resident.unitId) {
+        throw new Error("RESIDENT_UNIT_NOT_ASSIGNED");
+      }
+
+      const unit = await tx.unit.findFirst({
+        where: {
+          id: resident.unitId,
+          organisationId,
+        },
+      });
+
+      if (!unit) {
+        throw new Error("UNIT_NOT_FOUND");
+      }
+
+      const ticket = await tx.ticket.create({
+        data: {
+          organisationId,
+          title: cleanSubject.replace(REPLY_TOKEN_REGEX, "").trim() || "Email Support Request",
+          description: body.trim(),
+          priority: TicketPriority.MEDIUM,
+          category: "Email",
+          status: TicketStatus.NEW,
+          propertyId: unit.propertyId,
+          unitId: unit.id,
+          createdById: resident.id,
+        },
+      });
+
+      await tx.ticketEvent.create({
+        data: {
+          organisationId,
+          ticketId: ticket.id,
+          actorId: resident.id,
+          eventType: "TICKET_CREATED",
+          newStatus: TicketStatus.NEW,
+          description: `Ticket created through inbound email from ${senderEmail}`,
+        },
+      });
+
+      await tx.inboundEmail.update({
+        where: { id: inboundEmail.id },
+        data: { ticketId: ticket.id },
+      });
+
+      return {
+        type: "new_ticket",
+        ticketId: ticket.id,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Inbound email processed successfully",
+      data: result,
+    });
+  } catch (error: any) {
+    // Duplicate provider message ID: treat it as already processed.
+    if (error?.code === "P2002") {
+      return res.status(200).json({
+        success: true,
+        message: "Duplicate email ignored",
+        duplicate: true,
+      });
+    }
+
+    const knownErrors: Record<string, { status: number; message: string }> = {
+      SENDER_NOT_REGISTERED: {
+        status: 404,
+        message: "Sender is not a registered Resident in this organisation",
+      },
+      TICKET_NOT_FOUND: {
+        status: 404,
+        message: "Ticket reply token was not found",
+      },
+      SENDER_NOT_ALLOWED: {
+        status: 403,
+        message: "Sender is not allowed to reply to this ticket",
+      },
+      RESIDENT_UNIT_NOT_ASSIGNED: {
+        status: 400,
+        message: "Resident does not have an assigned unit",
+      },
+      UNIT_NOT_FOUND: {
+        status: 404,
+        message: "Resident unit was not found",
+      },
+    };
+
+    const known = knownErrors[error?.message];
+
+    if (known) {
+      return res.status(known.status).json({
+        success: false,
+        message: known.message,
+      });
+    }
+
+    console.error("Inbound email error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to process inbound email",
+    });
+  }
+}

@@ -1,7 +1,9 @@
 import { Request, Response, NextFunction } from "express";
 import { sendSuccess, sendError } from "../utils/apiResponse";
 import * as ticketService from "../services/ticket.service";
-import { TicketStatus } from "../generated/prisma/enums";
+import { TicketStatus, CommentVisibility } from "../generated/prisma/enums";
+import * as commentService from "../services/comment.service";
+import { emitTicketChanged } from "../socket";
 
 function getParamId(req: Request): string {
   return Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
@@ -23,6 +25,8 @@ export async function createTicketController(
       req.user,
       req.body,
     );
+
+    emitTicketChanged(req.tenantId, ticket.id, "created");
 
     return sendSuccess(res, { ticket }, "Ticket created successfully", 201);
   } catch (err: any) {
@@ -97,6 +101,8 @@ export async function triageTicketController(
       req.body,
     );
 
+    emitTicketChanged(req.tenantId, ticket.id, "triaged");
+
     return sendSuccess(res, { ticket }, "Ticket triaged successfully");
   } catch (err: any) {
     if (err.statusCode) {
@@ -127,6 +133,12 @@ export async function assignTicketController(
       req.user,
     );
 
+    if (!ticket) {
+      return sendError(res, "Ticket not found", 404);
+    }
+
+    emitTicketChanged(req.tenantId, ticket.id, "assigned");
+
     return sendSuccess(res, { ticket }, "Ticket assigned successfully");
   } catch (err: any) {
     if (err.statusCode) {
@@ -154,6 +166,8 @@ export async function updateTicketStatusController(
       actor: req.user,
       newStatus: req.body.status as TicketStatus,
     });
+
+    emitTicketChanged(req.tenantId, updatedTicket.id, "status_updated");
 
     return sendSuccess(res, { ticket: updatedTicket }, "Ticket status updated");
   } catch (err: any) {
@@ -183,6 +197,8 @@ export async function resolveTicketController(
       req.body?.resolutionNotes,
     );
 
+    emitTicketChanged(req.tenantId, ticket.id, "resolved");
+
     return sendSuccess(res, { ticket }, "Ticket marked as resolved");
   } catch (err: any) {
     if (err.statusCode) {
@@ -205,6 +221,8 @@ export async function closeTicketController(
 
     const id = getParamId(req);
     const ticket = await ticketService.closeTicket(id, req.tenantId, req.user);
+
+    emitTicketChanged(req.tenantId, ticket.id, "closed");
 
     return sendSuccess(res, { ticket }, "Ticket closed successfully");
   } catch (err: any) {
@@ -234,6 +252,8 @@ export async function reopenTicketController(
       req.body?.reason,
     );
 
+    emitTicketChanged(req.tenantId, ticket.id, "reopened");
+
     return sendSuccess(res, { ticket }, "Ticket reopened successfully");
   } catch (err: any) {
     if (err.statusCode) {
@@ -258,7 +278,7 @@ export async function getTicketEventsController(
     const events = await ticketService.getTicketEvents(
       id,
       req.tenantId,
-      req.user
+      req.user,
     );
 
     return sendSuccess(res, { events });
@@ -270,6 +290,7 @@ export async function getTicketEventsController(
   }
 }
 
+// 11. Merge tickets
 export async function mergeTicketsController(
   req: Request,
   res: Response,
@@ -297,12 +318,99 @@ export async function mergeTicketsController(
       req.user,
     );
 
+    emitTicketChanged(req.tenantId, originalTicketId, "merged");
+    emitTicketChanged(req.tenantId, duplicateTicketId, "merged");
+
     return sendSuccess(res, mergedTicket, "Tickets merged successfully");
   } catch (err: any) {
     if (err.statusCode) {
       return sendError(res, err.message, err.statusCode);
     }
 
+    next(err);
+  }
+}
+
+// 12. Get ticket comments
+export async function getTicketCommentsController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    if (!req.user || !req.tenantId) {
+      return sendError(res, "Authentication required", 401);
+    }
+
+    const comments = await commentService.getTicketComments(
+      getParamId(req),
+      req.tenantId,
+      req.user,
+    );
+
+    return sendSuccess(res, { comments });
+  } catch (err: any) {
+    if (err.statusCode) {
+      return sendError(res, err.message, err.statusCode);
+    }
+    next(err);
+  }
+}
+
+// 13. Create ticket comment
+export async function createTicketCommentController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    if (!req.user || !req.tenantId) {
+      return sendError(res, "Authentication required", 401);
+    }
+
+    const { message, visibility } = req.body;
+
+    if (
+      typeof message !== "string" ||
+      !message.trim() ||
+      message.length > 10000
+    ) {
+      return sendError(res, "Valid comment message is required", 400);
+    }
+
+    const selectedVisibility =
+      visibility === "INTERNAL"
+        ? CommentVisibility.INTERNAL
+        : visibility === "PUBLIC" || visibility === undefined
+          ? CommentVisibility.PUBLIC
+          : null;
+
+    if (!selectedVisibility) {
+      return sendError(res, "Invalid comment visibility", 400);
+    }
+
+    const comment = await commentService.createTicketComment(
+      getParamId(req),
+      req.tenantId,
+      req.user,
+      message,
+      selectedVisibility,
+    );
+
+    emitTicketChanged(
+      req.tenantId,
+      getParamId(req),
+      "comment_added",
+      comment.visibility === CommentVisibility.INTERNAL
+        ? "staff"
+        : "organisation",
+    );
+
+    return sendSuccess(res, { comment }, "Comment added successfully", 201);
+  } catch (err: any) {
+    if (err.statusCode) {
+      return sendError(res, err.message, err.statusCode);
+    }
     next(err);
   }
 }

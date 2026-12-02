@@ -143,4 +143,15 @@ router.get(
   ticketController.getTicketEventsController
 );
 
+// Ticket comments (public and internal)
+router.get(
+  "/tickets/:id/comments",
+  ticketController.getTicketCommentsController
+);
+
+router.post(
+  "/tickets/:id/comments",
+  ticketController.createTicketCommentController
+);
+
 export default router;
