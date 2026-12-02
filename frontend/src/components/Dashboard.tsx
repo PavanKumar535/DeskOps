@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { io } from "socket.io-client";
 import type { User, Ticket, HealthStatus } from "../api";
 import { apiRequest } from "../api";
 import { TicketList } from "./tickets/TicketList";
@@ -11,30 +12,45 @@ interface DashboardProps {
   health: HealthStatus;
 }
 
-export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => {
+interface TicketChangedEvent {
+  ticketId: string;
+  action: string;
+  updatedAt: string;
+}
+
+const rawSocketUrl = import.meta.env.VITE_API_URL || "http://localhost:5001";
+const SOCKET_URL = rawSocketUrl.replace(/\/$/, "");
+
+export const Dashboard: React.FC<DashboardProps> = ({
+  user,
+  token,
+  health,
+}) => {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
 
-  // Cross-tenant security test state
   const [crossTenantTestResult, setCrossTenantTestResult] = useState<{
     tested: boolean;
     success: boolean;
     message: string;
   } | null>(null);
+
   const [testingCrossTenant, setTestingCrossTenant] = useState(false);
 
-  useEffect(() => {
-    fetchTickets();
-  }, [token]);
-
-  const fetchTickets = async () => {
-    setLoading(true);
+  const fetchTickets = useCallback(async (showLoader = true) => {
+    if (showLoader) setLoading(true);
     setError(null);
+
     try {
-      const res = await apiRequest<{ tickets: Ticket[] }>("/api/v1/tickets", {}, token);
+      const res = await apiRequest<{ tickets: Ticket[] }>(
+        "/api/v1/tickets",
+        {},
+        token,
+      );
+
       if (res.success && res.data) {
         setTickets(res.data.tickets);
       } else {
@@ -43,21 +59,66 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => 
     } catch (err: any) {
       setError(err.message || "Failed to fetch tickets");
     } finally {
-      setLoading(false);
+      if (showLoader) setLoading(false);
     }
-  };
+  }, [token]);
+
+  // Initial ticket loading
+  useEffect(() => {
+    fetchTickets();
+  }, [fetchTickets]);
+
+  // Real-time Socket.io connection
+  useEffect(() => {
+    if (!token) return;
+
+    const socket = io(SOCKET_URL, {
+      auth: { token },
+      reconnection: true,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 1000,
+    });
+
+    socket.on("connect", () => {
+      console.log("DeskOps real-time connection established");
+    });
+
+    socket.on("socket:ready", () => {
+      console.log("DeskOps socket authenticated and ready");
+    });
+
+    socket.on("ticket:changed", (event: TicketChangedEvent) => {
+      console.log("Ticket changed:", event);
+
+      // Reload using the existing authenticated API.
+      // The server filters internal comments according to user permissions.
+      fetchTickets(false);
+    });
+
+    socket.on("connect_error", (err) => {
+      console.error("Socket connection error:", err.message);
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [token, fetchTickets]);
 
   const testCrossTenantIsolation = async () => {
     setTestingCrossTenant(true);
     setCrossTenantTestResult(null);
 
     try {
-      // Intentionally request a non-existent or foreign ID to prove server-side isolation
-      const res = await apiRequest("/api/v1/tickets/00000000-0000-0000-0000-000000000000", {}, token);
+      const res = await apiRequest(
+        "/api/v1/tickets/00000000-0000-0000-0000-000000000000",
+        {},
+        token,
+      );
+
       if (!res.success) {
         setCrossTenantTestResult({
           tested: true,
-          success: true, // Expected behavior: blocked!
+          success: true,
           message: `Backend securely blocked foreign/invalid resource: ${res.error}`,
         });
       } else {
@@ -79,13 +140,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => 
   };
 
   const handleTicketCreated = (newTicket: Ticket) => {
-    setTickets((prev) => [newTicket, ...prev]);
+    setTickets((prev) => [
+      newTicket,
+      ...prev.filter((ticket) => ticket.id !== newTicket.id),
+    ]);
     setSelectedTicketId(newTicket.id);
   };
 
   return (
     <div className="dashboard-container">
-      {/* Overview Cards */}
       <div className="grid-overview">
         <div className="card">
           <div className="card-header">
@@ -131,18 +194,26 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => 
         <div className="card">
           <div className="card-header">
             <h3>Infrastructure Status</h3>
-            <span className={`badge ${health.api && health.db ? "badge-success" : "badge-danger"}`}>
+            <span
+              className={`badge ${
+                health.api && health.db ? "badge-success" : "badge-danger"
+              }`}
+            >
               {health.api && health.db ? "Healthy" : "Attention"}
             </span>
           </div>
           <div className="card-body">
             <div className="meta-row">
               <span className="meta-label">Backend API:</span>
-              <span className="meta-value">{health.api ? "Online (Express 5)" : "Offline"}</span>
+              <span className="meta-value">
+                {health.api ? "Online (Express 5)" : "Offline"}
+              </span>
             </div>
             <div className="meta-row">
               <span className="meta-label">Database:</span>
-              <span className="meta-value">{health.db ? "PostgreSQL 16 (Prisma 7)" : "Unreachable"}</span>
+              <span className="meta-value">
+                {health.db ? "PostgreSQL 16 (Prisma 7)" : "Unreachable"}
+              </span>
             </div>
             <div className="meta-row">
               <span className="meta-label">Active Tickets:</span>
@@ -152,12 +223,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => 
         </div>
       </div>
 
-      {/* Tenant Isolation Demonstration Banner */}
       <div className="isolation-box">
         <div className="isolation-info">
           <h4>Multi-Tenant Security Enforcement (NFR-01)</h4>
           <p>
-            The backend guarantees that users in <strong>{user.organisation.name}</strong> can never view or manipulate data from any other organisation.
+            The backend guarantees that users in{" "}
+            <strong>{user.organisation.name}</strong> can never view or
+            manipulate data from any other organisation.
           </p>
         </div>
         <button
@@ -165,18 +237,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => 
           onClick={testCrossTenantIsolation}
           disabled={testingCrossTenant}
         >
-          {testingCrossTenant ? "Testing..." : "Test Cross-Tenant Protection"}
+          {testingCrossTenant
+            ? "Testing..."
+            : "Test Cross-Tenant Protection"}
         </button>
       </div>
 
       {crossTenantTestResult && (
-        <div className={`alert ${crossTenantTestResult.success ? "alert-success" : "alert-error"}`}>
-          <strong>{crossTenantTestResult.success ? "Security Check Passed: " : "Failed: "}</strong>
+        <div
+          className={`alert ${
+            crossTenantTestResult.success ? "alert-success" : "alert-error"
+          }`}
+        >
+          <strong>
+            {crossTenantTestResult.success ? "Security Check Passed: " : "Failed: "}
+          </strong>
           {crossTenantTestResult.message}
         </div>
       )}
 
-      {/* Main Ticket Lifecycle Area: List or Detail */}
       {selectedTicketId ? (
         <TicketDetail
           ticketId={selectedTicketId}
@@ -186,7 +265,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => 
             setSelectedTicketId(null);
             fetchTickets();
           }}
-          onTicketUpdated={fetchTickets}
+          onTicketUpdated={() => fetchTickets(false)}
         />
       ) : (
         <TicketList
@@ -200,7 +279,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => 
         />
       )}
 
-      {/* Create Ticket Modal */}
       {showCreateModal && (
         <CreateTicketModal
           token={token}
