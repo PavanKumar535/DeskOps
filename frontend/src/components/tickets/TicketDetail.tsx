@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { io } from "socket.io-client";
 import type { User, Ticket, TicketEvent } from "../../api";
-import { apiRequest } from "../../api";
+import { apiRequest, getErrorMessage } from "../../api";
 import { TicketTimeline } from "./TicketTimeline";
 import { AssignModal } from "./AssignModal";
 import { TicketAttachments } from "./TicketAttachments";
@@ -71,42 +71,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
 
   const canCreateInternal = user.role !== "RESIDENT";
 
-  useEffect(() => {
-    fetchTicketDetails();
-    fetchEvents();
-    fetchComments();
-  }, [ticketId]);
-
-  // Real-time updates for the currently open ticket
-useEffect(() => {
-  if (!token) return;
-
-  const rawSocketUrl = import.meta.env.VITE_API_URL || "http://localhost:5001";
-  const socket = io(rawSocketUrl.replace(/\/$/, ""), {
-    auth: { token },
-    reconnection: true,
-    reconnectionAttempts: 10,
-    reconnectionDelay: 1000,
-  });
-
-  socket.on("ticket:changed", (event: { ticketId: string }) => {
-    if (event.ticketId === ticketId) {
-      fetchTicketDetails();
-      fetchEvents();
-      fetchComments();
-    }
-  });
-
-  socket.on("connect_error", (err) => {
-    console.error("Ticket real-time connection error:", err.message);
-  });
-
-  return () => {
-    socket.disconnect();
-  };
-}, [ticketId, token]);
-
-  const fetchTicketDetails = async () => {
+  const fetchTicketDetails = useCallback(async () => {
     setLoading(true);
     setError(null);
 
@@ -126,14 +91,14 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to load ticket details");
       }
-    } catch (err: any) {
-      setError(err.message || "Failed to fetch ticket");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Failed to fetch ticket"));
     } finally {
       setLoading(false);
     }
-  };
+  }, [ticketId, token]);
 
-  const fetchEvents = async () => {
+  const fetchEvents = useCallback(async () => {
     setEventsLoading(true);
 
     try {
@@ -151,10 +116,10 @@ useEffect(() => {
     } finally {
       setEventsLoading(false);
     }
-  };
+  }, [ticketId, token]);
 
   // Fetch ticket comments
-  const fetchComments = async () => {
+  const fetchComments = useCallback(async () => {
     setCommentsLoading(true);
     setCommentsError(null);
 
@@ -170,12 +135,50 @@ useEffect(() => {
       } else {
         setCommentsError(res.error || "Failed to load comments");
       }
-    } catch (err: any) {
-      setCommentsError(err.message || "Failed to load comments");
+    } catch (err: unknown) {
+      setCommentsError(getErrorMessage(err, "Failed to load comments"));
     } finally {
       setCommentsLoading(false);
     }
-  };
+  }, [ticketId, token]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void fetchTicketDetails();
+      void fetchEvents();
+      void fetchComments();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchTicketDetails, fetchEvents, fetchComments]);
+
+  // Real-time updates for the currently open ticket
+  useEffect(() => {
+    if (!token) return;
+
+    const rawSocketUrl = import.meta.env.VITE_API_URL || "http://localhost:5001";
+    const socket = io(rawSocketUrl.replace(/\/$/, ""), {
+      auth: { token },
+      reconnection: true,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 1000,
+    });
+
+    socket.on("ticket:changed", (event: { ticketId: string }) => {
+      if (event.ticketId === ticketId) {
+        void fetchTicketDetails();
+        void fetchEvents();
+        void fetchComments();
+      }
+    });
+
+    socket.on("connect_error", (err) => {
+      console.error("Ticket real-time connection error:", err.message);
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [ticketId, token, fetchTicketDetails, fetchEvents, fetchComments]);
 
   // Submit a comment
   const handleCommentSubmit = async (e: React.FormEvent) => {
@@ -211,8 +214,8 @@ useEffect(() => {
       } else {
         setCommentsError(res.error || "Failed to post comment");
       }
-    } catch (err: any) {
-      setCommentsError(err.message || "Failed to post comment");
+    } catch (err: unknown) {
+      setCommentsError(getErrorMessage(err, "Failed to post comment"));
     } finally {
       setCommentSubmitting(false);
     }
@@ -257,8 +260,8 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to triage ticket");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while triaging ticket");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Network error while triaging ticket"));
     } finally {
       setActionLoading(false);
     }
@@ -286,8 +289,8 @@ useEffect(() => {
       } else {
         setError(res.error || `Failed to update status to ${newStatus}`);
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while updating status");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Network error while updating status"));
     } finally {
       setActionLoading(false);
     }
@@ -318,8 +321,8 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to resolve ticket");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while resolving ticket");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Network error while resolving ticket"));
     } finally {
       setActionLoading(false);
     }
@@ -350,8 +353,8 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to close ticket");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while closing ticket");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Network error while closing ticket"));
     } finally {
       setActionLoading(false);
     }
@@ -382,8 +385,8 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to reopen ticket");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while reopening ticket");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Network error while reopening ticket"));
     } finally {
       setActionLoading(false);
     }
@@ -443,8 +446,8 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to merge tickets.");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while merging tickets.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Network error while merging tickets."));
     } finally {
       setActionLoading(false);
     }

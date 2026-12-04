@@ -208,7 +208,7 @@ export function TicketAttachments({
         <input
           type="file"
           accept=".jpg,.jpeg,.png,.webp,.pdf"
-          disabled={loading}
+          disabled={loading || !supabase}
           onChange={(event) =>
             handleFileChange(event.target.files?.[0] || null)
           }
@@ -216,7 +216,9 @@ export function TicketAttachments({
         />
 
         <p className="mt-2 text-xs text-gray-500">
-          JPG, PNG, WEBP or PDF · Maximum size 10 MB
+          {supabase
+            ? "JPG, PNG, WEBP or PDF · Maximum size 10 MB"
+            : "Attachment storage is not configured in this environment."}
         </p>
       </div>
 

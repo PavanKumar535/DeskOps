@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import type { Property, Unit, Ticket } from "../../api";
-import { apiRequest } from "../../api";
+import { apiRequest, getErrorMessage } from "../../api";
 
 interface CreateTicketModalProps {
   token: string;
@@ -28,21 +28,14 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      loadProperties();
-      // Reset form
-      setTitle("");
-      setDescription("");
-      setPriority("MEDIUM");
-      setCategory("General");
-      setSelectedPropertyId("");
-      setSelectedUnitId("");
-      setError(null);
-    }
-  }, [isOpen]);
-
-  const loadProperties = async () => {
+  const loadProperties = useCallback(async () => {
+    setTitle("");
+    setDescription("");
+    setPriority("MEDIUM");
+    setCategory("General");
+    setSelectedPropertyId("");
+    setSelectedUnitId("");
+    setError(null);
     setLoadingMeta(true);
     try {
       const res = await apiRequest<{ properties: Property[] }>("/api/v1/properties", {}, token);
@@ -59,12 +52,20 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       } else {
         setError(res.error || "Failed to load properties for this organisation.");
       }
-    } catch (err: any) {
-      setError(err.message || "Failed to load properties");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Failed to load properties"));
     } finally {
       setLoadingMeta(false);
     }
-  };
+  }, [token]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = setTimeout(() => {
+      void loadProperties();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isOpen, loadProperties]);
 
   const handlePropertyChange = (propertyId: string) => {
     setSelectedPropertyId(propertyId);
@@ -119,8 +120,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       } else {
         setError(res.error || "Failed to create ticket.");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while creating ticket.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Network error while creating ticket."));
     } finally {
       setSubmitting(false);
     }
@@ -178,7 +179,11 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                     <select
                       id="ticket-priority"
                       value={priority}
-                      onChange={(e) => setPriority(e.target.value as any)}
+                      onChange={(e) =>
+                        setPriority(
+                          e.target.value as "LOW" | "MEDIUM" | "HIGH" | "URGENT"
+                        )
+                      }
                       disabled={submitting}
                     >
                       <option value="LOW">Low</option>

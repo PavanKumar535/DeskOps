@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import type { Technician, Ticket } from "../../api";
-import { apiRequest } from "../../api";
+import { apiRequest, getErrorMessage } from "../../api";
 
 interface AssignModalProps {
   ticket: Ticket;
@@ -23,14 +23,8 @@ export const AssignModal: React.FC<AssignModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      loadTechnicians();
-      setError(null);
-    }
-  }, [isOpen]);
-
-  const loadTechnicians = async () => {
+  const loadTechnicians = useCallback(async () => {
+    setError(null);
     setLoading(true);
     try {
       const res = await apiRequest<{ technicians: Technician[] }>("/api/v1/technicians", {}, token);
@@ -42,12 +36,20 @@ export const AssignModal: React.FC<AssignModalProps> = ({
       } else {
         setError(res.error || "Failed to load technician roster.");
       }
-    } catch (err: any) {
-      setError(err.message || "Failed to load technicians");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Failed to load technicians"));
     } finally {
       setLoading(false);
     }
-  };
+  }, [token]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = setTimeout(() => {
+      void loadTechnicians();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isOpen, loadTechnicians]);
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,8 +82,8 @@ export const AssignModal: React.FC<AssignModalProps> = ({
           setError(res.error || "Failed to assign ticket.");
         }
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while assigning ticket.");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Network error while assigning ticket."));
     } finally {
       setSubmitting(false);
     }

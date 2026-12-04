@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import type { User, HealthStatus } from "../api";
-import { apiRequest } from "../api";
+import { apiRequest, getErrorMessage } from "../api";
 
 interface LoginProps {
   health: HealthStatus;
@@ -35,8 +35,8 @@ export const Login: React.FC<LoginProps> = ({ health, onLoginSuccess }) => {
       } else {
         setError(res.error || "Login failed");
       }
-    } catch (err: any) {
-      setError(err.message || "An unexpected error occurred");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "An unexpected error occurred"));
     } finally {
       setLoading(false);
     }

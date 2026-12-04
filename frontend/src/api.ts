@@ -117,7 +117,11 @@ export async function checkHealth(): Promise<HealthStatus> {
   }
 }
 
-export async function apiRequest<T = any>(
+export function getErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+export async function apiRequest<T = unknown>(
   endpoint: string,
   options: RequestInit = {},
   token?: string | null
@@ -151,10 +155,10 @@ export async function apiRequest<T = any>(
       data: json.data,
       message: json.message,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
-      error: err.message || "Network error",
+      error: getErrorMessage(err, "Network error"),
     };
   }
 }

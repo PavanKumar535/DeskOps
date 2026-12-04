@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { io } from "socket.io-client";
 import type { User, Ticket, HealthStatus } from "../api";
-import { apiRequest } from "../api";
+import { apiRequest, getErrorMessage } from "../api";
 import { TicketList } from "./tickets/TicketList";
 import { TicketDetail } from "./tickets/TicketDetail";
 import { CreateTicketModal } from "./tickets/CreateTicketModal";
@@ -56,8 +56,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
       } else {
         setError(res.error || "Failed to load tenant tickets");
       }
-    } catch (err: any) {
-      setError(err.message || "Failed to fetch tickets");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Failed to fetch tickets"));
     } finally {
       if (showLoader) setLoading(false);
     }
@@ -65,7 +65,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   // Initial ticket loading
   useEffect(() => {
-    fetchTickets();
+    const timer = setTimeout(() => {
+      void fetchTickets();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [fetchTickets]);
 
   // Real-time Socket.io connection
@@ -128,11 +131,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
           message: "Warning: Request unexpectedly succeeded.",
         });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setCrossTenantTestResult({
         tested: true,
         success: true,
-        message: `Blocked successfully: ${err.message}`,
+        message: `Blocked successfully: ${getErrorMessage(err, "Access blocked")}`,
       });
     } finally {
       setTestingCrossTenant(false);

@@ -15,7 +15,10 @@ function getSupabaseClient(): SupabaseClient {
   const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY;
 
   if (!supabaseUrl || !supabaseSecretKey) {
-    throw new Error("Supabase environment variables are missing");
+    throw Object.assign(
+      new Error("Attachment storage is not configured in this environment"),
+      { statusCode: 503 }
+    );
   }
 
   supabaseClient = createClient(supabaseUrl, supabaseSecretKey, {

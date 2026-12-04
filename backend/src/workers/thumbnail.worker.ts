@@ -11,8 +11,21 @@ interface ThumbnailJobData {
 
 const redisUrl = process.env.REDIS_URL || "redis://localhost:6379";
 
+let lastWorkerRedisErrorLog = 0;
+
 const connection = new IORedis(redisUrl, {
   maxRetriesPerRequest: null,
+  retryStrategy(times) {
+    return Math.min(times * 1000, 30000);
+  },
+});
+
+connection.on("error", (err: Error) => {
+  const now = Date.now();
+  if (now - lastWorkerRedisErrorLog > 30000) {
+    lastWorkerRedisErrorLog = now;
+    console.warn(`Worker Redis unavailable (${redisUrl}): ${err.message}`);
+  }
 });
 
 async function processThumbnail(job: Job<ThumbnailJobData>) {
@@ -90,6 +103,14 @@ export const thumbnailWorker = new Worker<ThumbnailJobData>(
     concurrency: 3,
   }
 );
+
+thumbnailWorker.on("error", (error: Error) => {
+  const now = Date.now();
+  if (now - lastWorkerRedisErrorLog > 30000) {
+    lastWorkerRedisErrorLog = now;
+    console.warn("Thumbnail worker notice:", error.message);
+  }
+});
 
 thumbnailWorker.on("failed", async (job, error) => {
   console.error("Thumbnail job failed:", error.message);

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import type { User, HealthStatus } from "./api";
 import { checkHealth, apiRequest } from "./api";
 import { Navbar } from "./components/Navbar";
@@ -7,14 +7,37 @@ import { Dashboard } from "./components/Dashboard";
 import "./App.css";
 
 function App() {
-  const [token, setToken] = useState<string | null>(localStorage.getItem("deskops_token"));
+  const [token, setToken] = useState<string | null>(() =>
+    localStorage.getItem("deskops_token")
+  );
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(() =>
+    Boolean(localStorage.getItem("deskops_token"))
+  );
   const [health, setHealth] = useState<HealthStatus>({
     api: false,
     db: false,
     message: "Checking connection...",
   });
+
+  const handleLoginSuccess = (newToken: string, loggedInUser: User) => {
+    localStorage.setItem("deskops_token", newToken);
+    setToken(newToken);
+    setUser(loggedInUser);
+  };
+
+  const handleLogout = useCallback(async () => {
+    if (token) {
+      try {
+        await apiRequest("/api/v1/auth/logout", { method: "POST" }, token);
+      } catch {
+        // Ignore logout network errors
+      }
+    }
+    localStorage.removeItem("deskops_token");
+    setToken(null);
+    setUser(null);
+  }, [token]);
 
   // Check backend health
   useEffect(() => {
@@ -28,45 +51,35 @@ function App() {
   // Validate existing token on load
   useEffect(() => {
     if (!token) {
-      setLoading(false);
       return;
     }
 
+    let cancelled = false;
+
     apiRequest<{ user: User }>("/api/v1/auth/me", {}, token)
       .then((res) => {
+        if (cancelled) return;
         if (res.success && res.data) {
           setUser(res.data.user);
         } else {
-          // Token expired or invalid
           handleLogout();
         }
       })
       .catch(() => {
-        handleLogout();
+        if (!cancelled) {
+          handleLogout();
+        }
       })
       .finally(() => {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       });
-  }, [token]);
 
-  const handleLoginSuccess = (newToken: string, loggedInUser: User) => {
-    localStorage.setItem("deskops_token", newToken);
-    setToken(newToken);
-    setUser(loggedInUser);
-  };
-
-  const handleLogout = async () => {
-    if (token) {
-      try {
-        await apiRequest("/api/v1/auth/logout", { method: "POST" }, token);
-      } catch {
-        // Ignore logout network errors
-      }
-    }
-    localStorage.removeItem("deskops_token");
-    setToken(null);
-    setUser(null);
-  };
+    return () => {
+      cancelled = true;
+    };
+  }, [token, handleLogout]);
 
   if (loading) {
     return (

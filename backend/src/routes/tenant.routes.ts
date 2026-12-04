@@ -10,6 +10,7 @@ import { sendSuccess } from "../utils/apiResponse";
 import { getOrganisation } from "../controllers/organisation.controller";
 import * as ticketController from "../controllers/ticket.controller";
 import * as attachmentController from "../controllers/attachment.controller";
+import { getUserStoreId } from "../services/ticket.service";
 
 import {
   createTicketSchema,
@@ -28,11 +29,23 @@ router.use(requireAuth, tenantMiddleware);
 // Organisation
 router.get("/organisation", getOrganisation);
 
-// Properties for tenant UI
+// Properties for tenant UI (Store Managers see only their assigned store)
 router.get("/properties", async (req, res, next) => {
   try {
+    let storeFilter: { id?: string } = {};
+    if (req.user?.role === UserRole.STAFF && req.tenantId) {
+      const storeId = await getUserStoreId(req.user.id, req.tenantId);
+      if (!storeId) {
+        return sendSuccess(res, { properties: [] });
+      }
+      storeFilter = { id: storeId };
+    }
+
     const properties = await prisma.property.findMany({
-      where: { organisationId: req.tenantId },
+      where: {
+        organisationId: req.tenantId,
+        ...storeFilter,
+      },
       include: {
         units: {
           select: { id: true, unitNumber: true },
