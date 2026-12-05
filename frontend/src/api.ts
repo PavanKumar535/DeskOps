@@ -1,10 +1,35 @@
 
 const rawBase = import.meta.env.VITE_API_URL || "http://localhost:5001";
 
-const API_BASE =
+export const API_BASE =
   rawBase.startsWith("http://") || rawBase.startsWith("https://")
     ? rawBase.replace(/\/$/, "")
     : `https://${rawBase.replace(/\/$/, "")}`;
+
+export interface TicketChangedEvent {
+  ticketId: string;
+  action: string;
+  updatedAt: string;
+}
+
+export interface ApiResponse<T = unknown> {
+  success: boolean;
+  data?: T;
+  message?: string;
+  error?: string;
+  status?: number;
+  isAuthError?: boolean;
+  isNetworkError?: boolean;
+}
+
+type UnauthorizedHandler = () => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(
+  handler: UnauthorizedHandler | null
+): void {
+  unauthorizedHandler = handler;
+}
 
 export interface User {
   id: string;
@@ -93,6 +118,34 @@ export interface HealthStatus {
   message: string;
 }
 
+interface ParsedResponseBody<T = unknown> {
+  status?: string;
+  data?: T;
+  message?: string;
+}
+
+async function safeParseJson<T = unknown>(
+  res: Response
+): Promise<{ parsed: ParsedResponseBody<T> | null; parseFailed: boolean }> {
+  if (res.status === 204) {
+    return { parsed: {}, parseFailed: false };
+  }
+
+  const text = await res.text();
+  if (!text.trim()) {
+    return { parsed: {}, parseFailed: false };
+  }
+
+  try {
+    return {
+      parsed: JSON.parse(text) as ParsedResponseBody<T>,
+      parseFailed: false,
+    };
+  } catch {
+    return { parsed: null, parseFailed: true };
+  }
+}
+
 export async function checkHealth(): Promise<HealthStatus> {
   try {
     const [healthRes, dbRes] = await Promise.all([
@@ -100,13 +153,15 @@ export async function checkHealth(): Promise<HealthStatus> {
       fetch(`${API_BASE}/health/db`),
     ]);
 
-    const healthData = await healthRes.json();
-    const dbData = await dbRes.json();
+    const [{ parsed: healthData }, { parsed: dbData }] = await Promise.all([
+      safeParseJson(healthRes),
+      safeParseJson(dbRes),
+    ]);
 
     return {
-      api: healthRes.ok && healthData.status === "success",
-      db: dbRes.ok && dbData.status === "success",
-      message: healthData.message || "Connected",
+      api: healthRes.ok && healthData?.status === "success",
+      db: dbRes.ok && dbData?.status === "success",
+      message: healthData?.message || (healthRes.ok ? "Connected" : "Backend error"),
     };
   } catch {
     return {
@@ -117,11 +172,11 @@ export async function checkHealth(): Promise<HealthStatus> {
   }
 }
 
-export async function apiRequest<T = any>(
+export async function apiRequest<T = unknown>(
   endpoint: string,
   options: RequestInit = {},
   token?: string | null
-): Promise<{ success: boolean; data?: T; message?: string; error?: string }> {
+): Promise<ApiResponse<T>> {
   try {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -137,24 +192,46 @@ export async function apiRequest<T = any>(
       headers,
     });
 
-    const json = await res.json();
+    const { parsed, parseFailed } = await safeParseJson<T>(res);
 
-    if (!res.ok || json.status === "error") {
+    if (parseFailed || !parsed) {
+      if (res.status === 401 && token && !endpoint.startsWith("/api/v1/auth/login")) {
+        unauthorizedHandler?.();
+      }
       return {
         success: false,
-        error: json.message || "An error occurred",
+        status: res.status,
+        isAuthError: res.status === 401,
+        error: res.ok
+          ? "Received an unexpected non-JSON response from the server"
+          : `Server error (HTTP ${res.status})`,
+      };
+    }
+
+    if (!res.ok || parsed.status === "error") {
+      const isAuthError = res.status === 401;
+      if (isAuthError && token && !endpoint.startsWith("/api/v1/auth/login")) {
+        unauthorizedHandler?.();
+      }
+      return {
+        success: false,
+        status: res.status,
+        isAuthError,
+        error: parsed.message || `Request failed (HTTP ${res.status})`,
       };
     }
 
     return {
       success: true,
-      data: json.data,
-      message: json.message,
+      status: res.status,
+      data: parsed.data,
+      message: parsed.message,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
-      error: err.message || "Network error",
+      isNetworkError: true,
+      error: err instanceof Error ? err.message : "Network error",
     };
   }
 }

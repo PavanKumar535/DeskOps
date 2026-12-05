@@ -169,6 +169,14 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
       await expect(eventActor).not.toBeEmpty();
     }
 
+    // Verify REOPENED outgoing transitions are visible and functional (REOPENED -> IN_PROGRESS)
+    await expect(page.locator(".btn-triage")).toBeVisible();
+    await expect(page.locator("button:has-text('Return to Assigned')")).toBeVisible();
+    await expect(page.locator(".btn-progress")).toHaveText("Resume Work");
+    await page.click(".btn-progress");
+    await expect(page.locator(".status-in_progress")).toHaveText("IN_PROGRESS", { timeout: 10000 });
+    await expect(timelineItems).toHaveCount(10);
+
     await page.click(".btn-back");
     await expect(page.locator(".tickets-section")).toBeVisible();
   });

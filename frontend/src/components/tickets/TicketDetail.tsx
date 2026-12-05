@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from "react";
-import { io } from "socket.io-client";
+import React, { useState, useEffect, useCallback } from "react";
 import type { User, Ticket, TicketEvent } from "../../api";
 import { apiRequest } from "../../api";
+import type { TicketEventListener } from "../Dashboard";
 import { TicketTimeline } from "./TicketTimeline";
 import { AssignModal } from "./AssignModal";
 import { TicketAttachments } from "./TicketAttachments";
@@ -25,6 +25,7 @@ interface TicketDetailProps {
   ticketId: string;
   user: User;
   token: string;
+  subscribeTicketEvents?: (listener: TicketEventListener) => () => void;
   onBack: () => void;
   onTicketUpdated?: () => void;
 }
@@ -33,13 +34,13 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
   ticketId,
   user,
   token,
+  subscribeTicketEvents,
   onBack,
   onTicketUpdated,
 }) => {
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [events, setEvents] = useState<TicketEvent[]>([]);
   const [loading, setLoading] = useState(true);
-  const [eventsLoading, setEventsLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -71,111 +72,166 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
 
   const canCreateInternal = user.role !== "RESIDENT";
 
-  useEffect(() => {
-    fetchTicketDetails();
-    fetchEvents();
-    fetchComments();
-  }, [ticketId]);
-
-  // Real-time updates for the currently open ticket
-useEffect(() => {
-  if (!token) return;
-
-  const rawSocketUrl = import.meta.env.VITE_API_URL || "http://localhost:5001";
-  const socket = io(rawSocketUrl.replace(/\/$/, ""), {
-    auth: { token },
-    reconnection: true,
-    reconnectionAttempts: 10,
-    reconnectionDelay: 1000,
-  });
-
-  socket.on("ticket:changed", (event: { ticketId: string }) => {
-    if (event.ticketId === ticketId) {
-      fetchTicketDetails();
-      fetchEvents();
-      fetchComments();
-    }
-  });
-
-  socket.on("connect_error", (err) => {
-    console.error("Ticket real-time connection error:", err.message);
-  });
-
-  return () => {
-    socket.disconnect();
-  };
-}, [ticketId, token]);
-
-  const fetchTicketDetails = async () => {
-    setLoading(true);
-    setError(null);
-
+  const refreshTicketInBackground = useCallback(async () => {
     try {
-      const res = await apiRequest<{ ticket: Ticket }>(
-        `/api/v1/tickets/${ticketId}`,
-        {},
-        token,
-      );
+      const [ticketRes, eventsRes, commentsRes] = await Promise.all([
+        apiRequest<{ ticket: Ticket }>(
+          `/api/v1/tickets/${ticketId}`,
+          {},
+          token
+        ),
+        apiRequest<{ events: TicketEvent[] }>(
+          `/api/v1/tickets/${ticketId}/events`,
+          {},
+          token
+        ),
+        apiRequest<{ comments: TicketComment[] }>(
+          `/api/v1/tickets/${ticketId}/comments`,
+          {},
+          token
+        ),
+      ]);
 
-      if (res.success && res.data?.ticket) {
-        setTicket(res.data.ticket);
-
-        if (res.data.ticket.events) {
-          setEvents(res.data.ticket.events);
+      if (ticketRes.success && ticketRes.data?.ticket) {
+        setTicket(ticketRes.data.ticket);
+        setError(null);
+        if (ticketRes.data.ticket.events) {
+          setEvents(ticketRes.data.ticket.events);
         }
-      } else {
-        setError(res.error || "Failed to load ticket details");
       }
-    } catch (err: any) {
-      setError(err.message || "Failed to fetch ticket");
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  const fetchEvents = async () => {
-    setEventsLoading(true);
+      if (eventsRes.success && eventsRes.data?.events) {
+        setEvents(eventsRes.data.events);
+      }
 
-    try {
-      const res = await apiRequest<{ events: TicketEvent[] }>(
-        `/api/v1/tickets/${ticketId}/events`,
-        {},
-        token,
-      );
-
-      if (res.success && res.data?.events) {
-        setEvents(res.data.events);
+      if (commentsRes.success && commentsRes.data?.comments) {
+        setComments(commentsRes.data.comments);
+        setCommentsError(null);
       }
     } catch {
-      // Ignore background event refresh errors
-    } finally {
-      setEventsLoading(false);
+      // Preserve current view state on transient background refresh failures
     }
-  };
+  }, [ticketId, token]);
 
-  // Fetch ticket comments
-  const fetchComments = async () => {
-    setCommentsLoading(true);
-    setCommentsError(null);
-
-    try {
-      const res = await apiRequest<{ comments: TicketComment[] }>(
-        `/api/v1/tickets/${ticketId}/comments`,
-        {},
-        token,
-      );
-
-      if (res.success && res.data?.comments) {
-        setComments(res.data.comments);
-      } else {
-        setCommentsError(res.error || "Failed to load comments");
+  const fetchComments = useCallback(
+    async (showLoader = false) => {
+      if (showLoader) {
+        setCommentsLoading(true);
+        setCommentsError(null);
       }
-    } catch (err: any) {
-      setCommentsError(err.message || "Failed to load comments");
-    } finally {
-      setCommentsLoading(false);
+
+      try {
+        const res = await apiRequest<{ comments: TicketComment[] }>(
+          `/api/v1/tickets/${ticketId}/comments`,
+          {},
+          token
+        );
+
+        if (res.success && res.data?.comments) {
+          setComments(res.data.comments);
+          setCommentsError(null);
+        } else if (showLoader) {
+          setCommentsError(res.error || "Failed to load comments");
+        }
+      } catch (err: unknown) {
+        if (showLoader) {
+          setCommentsError(
+            err instanceof Error ? err.message : "Failed to load comments"
+          );
+        }
+      } finally {
+        if (showLoader) {
+          setCommentsLoading(false);
+        }
+      }
+    },
+    [ticketId, token]
+  );
+
+  // Initial load (loading starts true on mount; state updates occur asynchronously)
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadInitial = async () => {
+      try {
+        const [ticketRes, eventsRes, commentsRes] = await Promise.all([
+          apiRequest<{ ticket: Ticket }>(
+            `/api/v1/tickets/${ticketId}`,
+            {},
+            token
+          ),
+          apiRequest<{ events: TicketEvent[] }>(
+            `/api/v1/tickets/${ticketId}/events`,
+            {},
+            token
+          ),
+          apiRequest<{ comments: TicketComment[] }>(
+            `/api/v1/tickets/${ticketId}/comments`,
+            {},
+            token
+          ),
+        ]);
+
+        if (cancelled) return;
+
+        if (ticketRes.success && ticketRes.data?.ticket) {
+          setTicket(ticketRes.data.ticket);
+          if (ticketRes.data.ticket.events) {
+            setEvents(ticketRes.data.ticket.events);
+          }
+          setError(null);
+        } else {
+          setError(ticketRes.error || "Failed to load ticket details");
+        }
+
+        if (eventsRes.success && eventsRes.data?.events) {
+          setEvents(eventsRes.data.events);
+        }
+
+        if (commentsRes.success && commentsRes.data?.comments) {
+          setComments(commentsRes.data.comments);
+          setCommentsError(null);
+        } else if (!commentsRes.success) {
+          setCommentsError(commentsRes.error || "Failed to load comments");
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Failed to fetch ticket"
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void loadInitial();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ticketId, token]);
+
+  // Silent background refresh when Dashboard receives a real-time ticket:changed or reconnect signal
+  useEffect(() => {
+    if (!subscribeTicketEvents) return;
+
+    return subscribeTicketEvents((event) => {
+      if (event.ticketId === ticketId || event.ticketId === "*") {
+        void refreshTicketInBackground();
+      }
+    });
+  }, [subscribeTicketEvents, ticketId, refreshTicketInBackground]);
+
+  const handleRefresh = useCallback(async () => {
+    await refreshTicketInBackground();
+
+    if (onTicketUpdated) {
+      onTicketUpdated();
     }
-  };
+  }, [refreshTicketInBackground, onTicketUpdated]);
 
   // Submit a comment
   const handleCommentSubmit = async (e: React.FormEvent) => {
@@ -201,32 +257,22 @@ useEffect(() => {
             visibility: canCreateInternal ? commentVisibility : "PUBLIC",
           }),
         },
-        token,
+        token
       );
 
       if (res.success && res.data?.comment) {
         setCommentMessage("");
         setCommentVisibility("PUBLIC");
-        await fetchComments();
+        await fetchComments(false);
       } else {
         setCommentsError(res.error || "Failed to post comment");
       }
-    } catch (err: any) {
-      setCommentsError(err.message || "Failed to post comment");
+    } catch (err: unknown) {
+      setCommentsError(
+        err instanceof Error ? err.message : "Failed to post comment"
+      );
     } finally {
       setCommentSubmitting(false);
-    }
-  };
-
-  const handleRefresh = async () => {
-    await Promise.all([
-      fetchTicketDetails(),
-      fetchEvents(),
-      fetchComments(),
-    ]);
-
-    if (onTicketUpdated) {
-      onTicketUpdated();
     }
   };
 
@@ -247,7 +293,7 @@ useEffect(() => {
             category: triageCategory || ticket?.category || "General",
           }),
         },
-        token,
+        token
       );
 
       if (res.success && res.data?.ticket) {
@@ -257,8 +303,12 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to triage ticket");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while triaging ticket");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Network error while triaging ticket"
+      );
     } finally {
       setActionLoading(false);
     }
@@ -277,7 +327,7 @@ useEffect(() => {
           method: "PATCH",
           body: JSON.stringify({ status: newStatus }),
         },
-        token,
+        token
       );
 
       if (res.success && res.data?.ticket) {
@@ -286,8 +336,12 @@ useEffect(() => {
       } else {
         setError(res.error || `Failed to update status to ${newStatus}`);
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while updating status");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Network error while updating status"
+      );
     } finally {
       setActionLoading(false);
     }
@@ -307,7 +361,7 @@ useEffect(() => {
           method: "POST",
           body: JSON.stringify({ resolutionNotes }),
         },
-        token,
+        token
       );
 
       if (res.success && res.data?.ticket) {
@@ -318,8 +372,12 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to resolve ticket");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while resolving ticket");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Network error while resolving ticket"
+      );
     } finally {
       setActionLoading(false);
     }
@@ -341,7 +399,7 @@ useEffect(() => {
       const res = await apiRequest<{ ticket: Ticket }>(
         `/api/v1/tickets/${ticketId}/close`,
         { method: "POST" },
-        token,
+        token
       );
 
       if (res.success && res.data?.ticket) {
@@ -350,8 +408,12 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to close ticket");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while closing ticket");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Network error while closing ticket"
+      );
     } finally {
       setActionLoading(false);
     }
@@ -371,7 +433,7 @@ useEffect(() => {
           method: "POST",
           body: JSON.stringify({ reason: reopenReason }),
         },
-        token,
+        token
       );
 
       if (res.success && res.data?.ticket) {
@@ -382,8 +444,12 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to reopen ticket");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while reopening ticket");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Network error while reopening ticket"
+      );
     } finally {
       setActionLoading(false);
     }
@@ -408,7 +474,7 @@ useEffect(() => {
     const confirmed = window.confirm(
       "Are you sure you want to merge this duplicate ticket? " +
         "The duplicate will be closed and its comments and watchers " +
-        "will be moved to the current ticket.",
+        "will be moved to the current ticket."
     );
 
     if (!confirmed) {
@@ -428,12 +494,12 @@ useEffect(() => {
             duplicateTicketId: duplicateId,
           }),
         },
-        token,
+        token
       );
 
       if (res.success) {
         setSuccessMessage(
-          "Tickets merged successfully! The duplicate ticket has been closed.",
+          "Tickets merged successfully! The duplicate ticket has been closed."
         );
 
         setShowMergeModal(false);
@@ -443,8 +509,12 @@ useEffect(() => {
       } else {
         setError(res.error || "Failed to merge tickets.");
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while merging tickets.");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Network error while merging tickets."
+      );
     } finally {
       setActionLoading(false);
     }
@@ -478,9 +548,42 @@ useEffect(() => {
     ? new Date().getTime() <= new Date(ticket.reopenUntil).getTime()
     : false;
 
-  // Permissions
-  const canClose = user.role === "ORG_ADMIN" || user.role === "STAFF";
-  const canMerge = user.role === "ORG_ADMIN" || user.role === "STAFF";
+  // Role-based UI visibility aligned with DeskOps permission matrix & backend enforcement
+  const isAdminOrStaff = user.role === "ORG_ADMIN" || user.role === "STAFF";
+  const canTriage = isAdminOrStaff;
+  const canAssign = isAdminOrStaff;
+  const canWorkTicket =
+    isAdminOrStaff || user.role === "TECHNICIAN";
+  const canClose = isAdminOrStaff;
+  const canMerge = isAdminOrStaff;
+  const canReopen = isAdminOrStaff || user.role === "RESIDENT";
+
+  const showTriageButton =
+    (ticket.status === "NEW" || ticket.status === "REOPENED") && canTriage;
+  const showAssignButton = ticket.status === "TRIAGED" && canAssign;
+  const showReturnToAssignedButton =
+    ticket.status === "REOPENED" && canAssign && Boolean(ticket.assignedTo);
+  const showStartOrResumeButton =
+    (ticket.status === "ASSIGNED" ||
+      ticket.status === "ON_HOLD" ||
+      ticket.status === "REOPENED") &&
+    canWorkTicket;
+  const showHoldButton = ticket.status === "IN_PROGRESS" && canWorkTicket;
+  const showResolveButton = ticket.status === "IN_PROGRESS" && canWorkTicket;
+  const showCloseButton = ticket.status === "RESOLVED" && canClose;
+  const showReopenButton = ticket.status === "CLOSED" && canReopen;
+  const showMergeButton = canMerge;
+
+  const hasAnyVisibleAction =
+    showTriageButton ||
+    showAssignButton ||
+    showReturnToAssignedButton ||
+    showStartOrResumeButton ||
+    showHoldButton ||
+    showResolveButton ||
+    showCloseButton ||
+    showReopenButton ||
+    showMergeButton;
 
   return (
     <div className="ticket-detail-view">
@@ -493,7 +596,7 @@ useEffect(() => {
         <div className="top-nav-right">
           <button
             className="btn-refresh"
-            onClick={handleRefresh}
+            onClick={() => void handleRefresh()}
             disabled={actionLoading}
           >
             Refresh
@@ -620,7 +723,13 @@ useEffect(() => {
         <div className="ticket-actions-toolbar">
           <span className="toolbar-label">Lifecycle Actions:</span>
 
-          {ticket.status === "NEW" && (
+          {!hasAnyVisibleAction && (
+            <span className="unassigned-muted">
+              No actions available for your role in {ticket.status} status.
+            </span>
+          )}
+
+          {showTriageButton && (
             <button
               className="btn-action btn-triage"
               onClick={() => {
@@ -630,11 +739,11 @@ useEffect(() => {
               }}
               disabled={actionLoading}
             >
-              Triage Ticket
+              {ticket.status === "REOPENED" ? "Re-Triage Ticket" : "Triage Ticket"}
             </button>
           )}
 
-          {ticket.status === "TRIAGED" && (
+          {showAssignButton && (
             <button
               className="btn-action btn-assign"
               onClick={() => setShowAssignModal(true)}
@@ -644,29 +753,39 @@ useEffect(() => {
             </button>
           )}
 
-          {(ticket.status === "ASSIGNED" || ticket.status === "ON_HOLD") && (
+          {showReturnToAssignedButton && (
             <button
-              className="btn-action btn-progress"
-              onClick={() => handleStatusChange("IN_PROGRESS")}
+              className="btn-action btn-assign"
+              onClick={() => void handleStatusChange("ASSIGNED")}
               disabled={actionLoading}
             >
-              {ticket.status === "ON_HOLD"
+              Return to Assigned
+            </button>
+          )}
+
+          {showStartOrResumeButton && (
+            <button
+              className="btn-action btn-progress"
+              onClick={() => void handleStatusChange("IN_PROGRESS")}
+              disabled={actionLoading}
+            >
+              {ticket.status === "ON_HOLD" || ticket.status === "REOPENED"
                 ? "Resume Work"
                 : "Start Work (In Progress)"}
             </button>
           )}
 
-          {ticket.status === "IN_PROGRESS" && (
+          {showHoldButton && (
             <button
               className="btn-action btn-hold"
-              onClick={() => handleStatusChange("ON_HOLD")}
+              onClick={() => void handleStatusChange("ON_HOLD")}
               disabled={actionLoading}
             >
               Put on Hold
             </button>
           )}
 
-          {ticket.status === "IN_PROGRESS" && (
+          {showResolveButton && (
             <button
               className="btn-action btn-resolve"
               onClick={() => setShowResolveModal(true)}
@@ -676,17 +795,17 @@ useEffect(() => {
             </button>
           )}
 
-          {ticket.status === "RESOLVED" && canClose && (
+          {showCloseButton && (
             <button
               className="btn-action btn-close"
-              onClick={handleCloseTicket}
+              onClick={() => void handleCloseTicket()}
               disabled={actionLoading}
             >
               Close Ticket
             </button>
           )}
 
-          {ticket.status === "CLOSED" && (
+          {showReopenButton && (
             <button
               className={`btn-action btn-reopen ${
                 !isReopenActive ? "btn-disabled" : ""
@@ -694,7 +813,7 @@ useEffect(() => {
               onClick={() => {
                 if (!isReopenActive) {
                   alert(
-                    "The permitted reopening window has expired. Ticket cannot be reopened.",
+                    "The permitted reopening window has expired. Ticket cannot be reopened."
                   );
                   return;
                 }
@@ -707,7 +826,7 @@ useEffect(() => {
             </button>
           )}
 
-          {canMerge && (
+          {showMergeButton && (
             <button
               className="btn-action"
               onClick={() => {
@@ -728,7 +847,7 @@ useEffect(() => {
           ticketId={ticketId}
           token={token}
           attachments={ticket.attachments || []}
-          onUploaded={handleRefresh}
+          onUploaded={() => void handleRefresh()}
         />
       </div>
 
@@ -739,7 +858,7 @@ useEffect(() => {
 
           <button
             className="btn-refresh"
-            onClick={fetchComments}
+            onClick={() => void fetchComments(true)}
             disabled={commentsLoading}
           >
             {commentsLoading ? "Loading..." : "Refresh"}
@@ -851,7 +970,7 @@ useEffect(() => {
 
       {/* Ticket Audit Timeline */}
       <div className="card ticket-timeline-card">
-        <TicketTimeline events={events} loading={eventsLoading} />
+        <TicketTimeline events={events} />
       </div>
 
       {/* Assign Technician Modal */}
@@ -863,7 +982,7 @@ useEffect(() => {
           onClose={() => setShowAssignModal(false)}
           onAssigned={() => {
             setSuccessMessage("Technician successfully assigned!");
-            handleRefresh();
+            void handleRefresh();
           }}
         />
       )}

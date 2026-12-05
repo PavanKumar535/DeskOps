@@ -35,8 +35,8 @@ export const Login: React.FC<LoginProps> = ({ health, onLoginSuccess }) => {
       } else {
         setError(res.error || "Login failed");
       }
-    } catch (err: any) {
-      setError(err.message || "An unexpected error occurred");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "An unexpected error occurred");
     } finally {
       setLoading(false);
     }

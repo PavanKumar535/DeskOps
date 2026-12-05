@@ -19,35 +19,51 @@ export const AssignModal: React.FC<AssignModalProps> = ({
 }) => {
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [selectedTechId, setSelectedTechId] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      loadTechnicians();
-      setError(null);
-    }
-  }, [isOpen]);
+    if (!isOpen) return;
+    let cancelled = false;
 
-  const loadTechnicians = async () => {
-    setLoading(true);
-    try {
-      const res = await apiRequest<{ technicians: Technician[] }>("/api/v1/technicians", {}, token);
-      if (res.success && res.data?.technicians) {
-        setTechnicians(res.data.technicians);
-        if (res.data.technicians.length > 0) {
-          setSelectedTechId(res.data.technicians[0].id);
+    const loadTechnicians = async () => {
+      try {
+        const res = await apiRequest<{ technicians: Technician[] }>(
+          "/api/v1/technicians",
+          {},
+          token
+        );
+        if (cancelled) return;
+
+        if (res.success && res.data?.technicians) {
+          setTechnicians(res.data.technicians);
+          if (res.data.technicians.length > 0) {
+            setSelectedTechId((prev) => prev || res.data!.technicians[0].id);
+          }
+          setError(null);
+        } else {
+          setError(res.error || "Failed to load technician roster.");
         }
-      } else {
-        setError(res.error || "Failed to load technician roster.");
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load technicians"
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
-    } catch (err: any) {
-      setError(err.message || "Failed to load technicians");
-    } finally {
-      setLoading(false);
-    }
-  };
+    };
+
+    void loadTechnicians();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, token]);
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,14 +90,23 @@ export const AssignModal: React.FC<AssignModalProps> = ({
         onClose();
       } else {
         // Specifically identify concurrency conflicts (HTTP 409)
-        if (res.error?.includes("already been assigned") || res.error?.includes("conflict")) {
-          setError("Concurrency Conflict: This ticket was just assigned by another dispatcher or is no longer in TRIAGED status.");
+        if (
+          res.error?.includes("already been assigned") ||
+          res.error?.includes("conflict")
+        ) {
+          setError(
+            "Concurrency Conflict: This ticket was just assigned by another dispatcher or is no longer in TRIAGED status."
+          );
         } else {
           setError(res.error || "Failed to assign ticket.");
         }
       }
-    } catch (err: any) {
-      setError(err.message || "Network error while assigning ticket.");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Network error while assigning ticket."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -94,7 +119,11 @@ export const AssignModal: React.FC<AssignModalProps> = ({
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3>Assign Technician to Ticket</h3>
-          <button className="btn-close-modal" onClick={onClose} aria-label="Close modal">
+          <button
+            className="btn-close-modal"
+            onClick={onClose}
+            aria-label="Close modal"
+          >
             &times;
           </button>
         </div>
@@ -108,14 +137,18 @@ export const AssignModal: React.FC<AssignModalProps> = ({
             {error && <div className="alert alert-error">{error}</div>}
 
             {loading ? (
-              <div className="loading-state">Loading certified technicians...</div>
+              <div className="loading-state">
+                Loading certified technicians...
+              </div>
             ) : technicians.length === 0 ? (
               <div className="empty-state">
                 <p>No active technicians registered in this organisation.</p>
               </div>
             ) : (
               <div className="form-group">
-                <label htmlFor="technician-select">Select Certified Technician *</label>
+                <label htmlFor="technician-select">
+                  Select Certified Technician *
+                </label>
                 <select
                   id="technician-select"
                   value={selectedTechId}

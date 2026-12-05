@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
-import type { User, Ticket, HealthStatus } from "../api";
-import { apiRequest } from "../api";
+import type { User, Ticket, HealthStatus, TicketChangedEvent } from "../api";
+import { API_BASE, apiRequest } from "../api";
 import { TicketList } from "./tickets/TicketList";
 import { TicketDetail } from "./tickets/TicketDetail";
 import { CreateTicketModal } from "./tickets/CreateTicketModal";
@@ -12,14 +12,7 @@ interface DashboardProps {
   health: HealthStatus;
 }
 
-interface TicketChangedEvent {
-  ticketId: string;
-  action: string;
-  updatedAt: string;
-}
-
-const rawSocketUrl = import.meta.env.VITE_API_URL || "http://localhost:5001";
-const SOCKET_URL = rawSocketUrl.replace(/\/$/, "");
+export type TicketEventListener = (event: TicketChangedEvent) => void;
 
 export const Dashboard: React.FC<DashboardProps> = ({
   user,
@@ -40,39 +33,93 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const [testingCrossTenant, setTestingCrossTenant] = useState(false);
 
-  const fetchTickets = useCallback(async (showLoader = true) => {
-    if (showLoader) setLoading(true);
-    setError(null);
+  const hasConnectedRef = useRef(false);
+  const listenersRef = useRef<Set<TicketEventListener>>(new Set());
 
-    try {
-      const res = await apiRequest<{ tickets: Ticket[] }>(
-        "/api/v1/tickets",
-        {},
-        token,
-      );
+  const subscribeTicketEvents = useCallback(
+    (listener: TicketEventListener) => {
+      listenersRef.current.add(listener);
+      return () => {
+        listenersRef.current.delete(listener);
+      };
+    },
+    []
+  );
 
-      if (res.success && res.data) {
-        setTickets(res.data.tickets);
-      } else {
-        setError(res.error || "Failed to load tenant tickets");
+  const fetchTickets = useCallback(
+    async (showLoader = true) => {
+      if (showLoader) setLoading(true);
+      setError(null);
+
+      try {
+        const res = await apiRequest<{ tickets: Ticket[] }>(
+          "/api/v1/tickets",
+          {},
+          token
+        );
+
+        if (res.success && res.data) {
+          setTickets(res.data.tickets);
+        } else {
+          setError(res.error || "Failed to load tenant tickets");
+        }
+      } catch (err: unknown) {
+        setError(
+          err instanceof Error ? err.message : "Failed to fetch tickets"
+        );
+      } finally {
+        if (showLoader) setLoading(false);
       }
-    } catch (err: any) {
-      setError(err.message || "Failed to fetch tickets");
-    } finally {
-      if (showLoader) setLoading(false);
-    }
+    },
+    [token]
+  );
+
+  // Initial ticket loading (loading is initialized to true on mount)
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadInitialTickets = async () => {
+      try {
+        const res = await apiRequest<{ tickets: Ticket[] }>(
+          "/api/v1/tickets",
+          {},
+          token
+        );
+        if (cancelled) return;
+
+        if (res.success && res.data) {
+          setTickets(res.data.tickets);
+          setError(null);
+        } else {
+          setError(res.error || "Failed to load tenant tickets");
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Failed to fetch tickets"
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void loadInitialTickets();
+
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
-  // Initial ticket loading
-  useEffect(() => {
-    fetchTickets();
-  }, [fetchTickets]);
-
-  // Real-time Socket.io connection
+  // Single shared real-time Socket.io connection for the session
   useEffect(() => {
     if (!token) return;
 
-    const socket = io(SOCKET_URL, {
+    hasConnectedRef.current = false;
+
+    const socket = io(API_BASE, {
       auth: { token },
       reconnection: true,
       reconnectionAttempts: 10,
@@ -80,19 +127,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
     });
 
     socket.on("connect", () => {
-      console.log("DeskOps real-time connection established");
-    });
-
-    socket.on("socket:ready", () => {
-      console.log("DeskOps socket authenticated and ready");
+      if (hasConnectedRef.current) {
+        // Re-sync after a transient disconnect
+        void fetchTickets(false);
+        const reconnectEvent: TicketChangedEvent = {
+          ticketId: "*",
+          action: "reconnected",
+          updatedAt: new Date().toISOString(),
+        };
+        listenersRef.current.forEach((listener) => listener(reconnectEvent));
+      }
+      hasConnectedRef.current = true;
     });
 
     socket.on("ticket:changed", (event: TicketChangedEvent) => {
-      console.log("Ticket changed:", event);
-
       // Reload using the existing authenticated API.
       // The server filters internal comments according to user permissions.
-      fetchTickets(false);
+      void fetchTickets(false);
+      listenersRef.current.forEach((listener) => listener(event));
     });
 
     socket.on("connect_error", (err) => {
@@ -100,6 +152,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     });
 
     return () => {
+      hasConnectedRef.current = false;
       socket.disconnect();
     };
   }, [token, fetchTickets]);
@@ -112,7 +165,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       const res = await apiRequest(
         "/api/v1/tickets/00000000-0000-0000-0000-000000000000",
         {},
-        token,
+        token
       );
 
       if (!res.success) {
@@ -128,11 +181,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
           message: "Warning: Request unexpectedly succeeded.",
         });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setCrossTenantTestResult({
         tested: true,
         success: true,
-        message: `Blocked successfully: ${err.message}`,
+        message: `Blocked successfully: ${
+          err instanceof Error ? err.message : "Access denied"
+        }`,
       });
     } finally {
       setTestingCrossTenant(false);
@@ -258,21 +313,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {selectedTicketId ? (
         <TicketDetail
+          key={selectedTicketId}
           ticketId={selectedTicketId}
           user={user}
           token={token}
+          subscribeTicketEvents={subscribeTicketEvents}
           onBack={() => {
             setSelectedTicketId(null);
-            fetchTickets();
+            void fetchTickets(false);
           }}
-          onTicketUpdated={() => fetchTickets(false)}
+          onTicketUpdated={() => void fetchTickets(false)}
         />
       ) : (
         <TicketList
           tickets={tickets}
           loading={loading}
           error={error}
-          onRefresh={fetchTickets}
+          onRefresh={() => void fetchTickets(true)}
           onSelectTicket={(id) => setSelectedTicketId(id)}
           onCreateTicketClick={() => setShowCreateModal(true)}
           organisationName={user.organisation.name}

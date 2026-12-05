@@ -1,61 +1,40 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import type { User, HealthStatus } from "./api";
-import { checkHealth, apiRequest } from "./api";
+import { checkHealth, apiRequest, setUnauthorizedHandler } from "./api";
 import { Navbar } from "./components/Navbar";
 import { Login } from "./components/Login";
 import { Dashboard } from "./components/Dashboard";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./App.css";
 
 function App() {
-  const [token, setToken] = useState<string | null>(localStorage.getItem("deskops_token"));
+  const [token, setToken] = useState<string | null>(() =>
+    localStorage.getItem("deskops_token")
+  );
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(() =>
+    Boolean(localStorage.getItem("deskops_token"))
+  );
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [retryingSession, setRetryingSession] = useState<boolean>(false);
   const [health, setHealth] = useState<HealthStatus>({
     api: false,
     db: false,
     message: "Checking connection...",
   });
 
-  // Check backend health
-  useEffect(() => {
-    checkHealth().then(setHealth);
-    const interval = setInterval(() => {
-      checkHealth().then(setHealth);
-    }, 15000);
-    return () => clearInterval(interval);
+  const validatedTokenRef = useRef<string | null>(null);
+
+  const clearSession = useCallback(() => {
+    validatedTokenRef.current = null;
+    localStorage.removeItem("deskops_token");
+    setToken(null);
+    setUser(null);
+    setSessionError(null);
+    setLoading(false);
   }, []);
 
-  // Validate existing token on load
-  useEffect(() => {
-    if (!token) {
-      setLoading(false);
-      return;
-    }
-
-    apiRequest<{ user: User }>("/api/v1/auth/me", {}, token)
-      .then((res) => {
-        if (res.success && res.data) {
-          setUser(res.data.user);
-        } else {
-          // Token expired or invalid
-          handleLogout();
-        }
-      })
-      .catch(() => {
-        handleLogout();
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [token]);
-
-  const handleLoginSuccess = (newToken: string, loggedInUser: User) => {
-    localStorage.setItem("deskops_token", newToken);
-    setToken(newToken);
-    setUser(loggedInUser);
-  };
-
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
     if (token) {
       try {
         await apiRequest("/api/v1/auth/logout", { method: "POST" }, token);
@@ -63,9 +42,93 @@ function App() {
         // Ignore logout network errors
       }
     }
-    localStorage.removeItem("deskops_token");
-    setToken(null);
-    setUser(null);
+    clearSession();
+  }, [token, clearSession]);
+
+  // Register global 401 handler for expired/invalid tokens
+  useEffect(() => {
+    setUnauthorizedHandler(clearSession);
+    return () => setUnauthorizedHandler(null);
+  }, [clearSession]);
+
+  // Check backend health (pause when tab is hidden)
+  useEffect(() => {
+    let active = true;
+
+    const runHealthCheck = () => {
+      if (document.visibilityState === "hidden") return;
+      void checkHealth().then((status) => {
+        if (active) setHealth(status);
+      });
+    };
+
+    runHealthCheck();
+    const interval = setInterval(runHealthCheck, 15000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
+
+  const verifyToken = useCallback(
+    async (activeToken: string, isCancelled?: () => boolean) => {
+      const res = await apiRequest<{ user: User }>(
+        "/api/v1/auth/me",
+        {},
+        activeToken
+      );
+
+      if (isCancelled?.()) return;
+
+      if (res.success && res.data?.user) {
+        validatedTokenRef.current = activeToken;
+        setUser(res.data.user);
+        setSessionError(null);
+      } else if (res.isAuthError || res.status === 404) {
+        // Confirmed authentication failure (expired/invalid token or deleted user)
+        clearSession();
+      } else {
+        // Temporary network failure or 5xx: preserve token in localStorage and state
+        setSessionError(
+          res.error ||
+            "Unable to reach the server to verify your session. Your login has been preserved."
+        );
+      }
+
+      setLoading(false);
+      setRetryingSession(false);
+    },
+    [clearSession]
+  );
+
+  // Validate existing token on load
+  useEffect(() => {
+    if (!token || validatedTokenRef.current === token) {
+      return;
+    }
+
+    let cancelled = false;
+    void verifyToken(token, () => cancelled);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, verifyToken]);
+
+  const handleLoginSuccess = (newToken: string, loggedInUser: User) => {
+    validatedTokenRef.current = newToken;
+    localStorage.setItem("deskops_token", newToken);
+    setSessionError(null);
+    setLoading(false);
+    setToken(newToken);
+    setUser(loggedInUser);
+  };
+
+  const handleRetrySession = () => {
+    if (!token) return;
+    setRetryingSession(true);
+    setSessionError(null);
+    void verifyToken(token);
   };
 
   if (loading) {
@@ -78,21 +141,61 @@ function App() {
   }
 
   return (
-    <div className="app-layout">
-      <Navbar user={user} health={health} onLogout={handleLogout} />
+    <ErrorBoundary>
+      <div className="app-layout">
+        <Navbar user={user} health={health} onLogout={handleLogout} />
 
-      <main className="main-content">
-        {!user || !token ? (
-          <Login health={health} onLoginSuccess={handleLoginSuccess} />
-        ) : (
-          <Dashboard user={user} token={token} health={health} />
-        )}
-      </main>
+        <main className="main-content">
+          {!token ? (
+            <Login health={health} onLoginSuccess={handleLoginSuccess} />
+          ) : !user ? (
+            <div className="card" role="alert">
+              <div className="card-header">
+                <h3>Session Connection Issue</h3>
+              </div>
+              <div className="card-body">
+                <div className="alert alert-error">
+                  {sessionError ||
+                    "Temporary connection issue while restoring your session."}
+                </div>
+                <div className="header-actions">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={handleRetrySession}
+                    disabled={retryingSession}
+                  >
+                    {retryingSession ? "Retrying..." : "Retry Connection"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-cancel"
+                    onClick={handleLogout}
+                    disabled={retryingSession}
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <Dashboard
+              key={user.id}
+              user={user}
+              token={token}
+              health={health}
+            />
+          )}
+        </main>
 
-      <footer className="app-footer">
-        <p>DeskOps Platform &bull; Milestone M1.2 Walking Skeleton &bull; Node.js 22 &bull; React 18/19 &bull; PostgreSQL 16 &bull; Prisma 7</p>
-      </footer>
-    </div>
+        <footer className="app-footer">
+          <p>
+            DeskOps Platform &bull; Milestone M1.2 Walking Skeleton &bull;
+            Node.js 22 &bull; React 18/19 &bull; PostgreSQL 16 &bull; Prisma 7
+          </p>
+        </footer>
+      </div>
+    </ErrorBoundary>
   );
 }
 
