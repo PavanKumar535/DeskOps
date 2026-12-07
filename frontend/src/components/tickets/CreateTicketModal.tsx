@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import type { Property, Unit, Ticket } from "../../api";
-import { apiRequest } from "../../api";
+import { apiRequest, getErrorMessage } from "../../api";
 
 type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
 
@@ -36,24 +36,35 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+
     let cancelled = false;
 
     const loadProperties = async () => {
+      setLoadingMeta(true);
+
       try {
         const res = await apiRequest<{ properties: Property[] }>(
           "/api/v1/properties",
           {},
           token
         );
+
         if (cancelled) return;
 
         if (res.success && res.data?.properties) {
           setProperties(res.data.properties);
+
           if (isResident) {
             const residentProperty = residentUnitId
-              ? res.data.properties.find((property) => property.units?.some((unit) => unit.id === residentUnitId))
+              ? res.data.properties.find((property) =>
+                  property.units?.some((unit) => unit.id === residentUnitId)
+                )
               : undefined;
-            const residentUnit = residentProperty?.units?.find((unit) => unit.id === residentUnitId);
+
+            const residentUnit = residentProperty?.units?.find(
+              (unit) => unit.id === residentUnitId
+            );
+
             if (residentProperty && residentUnit) {
               setSelectedPropertyId(residentProperty.id);
               setSelectedUnitId(residentUnit.id);
@@ -63,16 +74,26 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
               setSelectedPropertyId("");
               setSelectedUnitId("");
               setUnits([]);
-              setError("Your account does not have a unit assigned in this organisation. Contact your organisation administrator.");
+              setError(
+                "Your account does not have a unit assigned in this organisation. Contact your organisation administrator."
+              );
             }
           } else if (res.data.properties.length > 0) {
             const firstProp = res.data.properties[0];
+
             setSelectedPropertyId(firstProp.id);
             setUnits(firstProp.units || []);
+
             if (firstProp.units && firstProp.units.length > 0) {
               setSelectedUnitId(firstProp.units[0].id);
             }
+
             setError(null);
+          } else {
+            setSelectedPropertyId("");
+            setSelectedUnitId("");
+            setUnits([]);
+            setError("No properties found for this organisation.");
           }
         } else {
           setError(
@@ -81,9 +102,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         }
       } catch (err: unknown) {
         if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : "Failed to load properties"
-          );
+          setError(getErrorMessage(err, "Failed to load properties"));
         }
       } finally {
         if (!cancelled) {
@@ -101,8 +120,10 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
   const handlePropertyChange = (propertyId: string) => {
     setSelectedPropertyId(propertyId);
+
     const foundProp = properties.find((p) => p.id === propertyId);
     const propUnits = foundProp?.units || [];
+
     setUnits(propUnits);
     setSelectedUnitId(propUnits.length > 0 ? propUnits[0].id : "");
   };
@@ -115,20 +136,24 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       setError("Title must be at least 3 characters long.");
       return;
     }
+
     if (description.trim().length < 5) {
       setError("Description must be at least 5 characters long.");
       return;
     }
+
     if (!selectedPropertyId) {
       setError("Please select a valid property/store.");
       return;
     }
+
     if (!selectedUnitId) {
       setError("Please select a unit within the selected property.");
       return;
     }
 
     setSubmitting(true);
+
     try {
       const res = await apiRequest<{ ticket: Ticket }>(
         "/api/v1/tickets",
@@ -154,9 +179,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       }
     } catch (err: unknown) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Network error while creating ticket."
+        getErrorMessage(err, "Network error while creating ticket.")
       );
     } finally {
       setSubmitting(false);
@@ -182,6 +205,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       >
         <div className="modal-header">
           <h3 id="create-ticket-modal-title">Raise New Maintenance Ticket</h3>
+
           <button
             className="btn-close-modal"
             onClick={() => !submitting && onClose()}
@@ -220,6 +244,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   <label htmlFor="ticket-description">
                     Detailed Description *
                   </label>
+
                   <textarea
                     id="ticket-description"
                     rows={4}
@@ -234,6 +259,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                 <div className="form-row">
                   <div className="form-group flex-1">
                     <label htmlFor="ticket-priority">Priority</label>
+
                     <select
                       id="ticket-priority"
                       value={priority}
@@ -251,6 +277,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
                   <div className="form-group flex-1">
                     <label htmlFor="ticket-category">Category</label>
+
                     <select
                       id="ticket-category"
                       value={category}
@@ -270,53 +297,81 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                 {isResident && selectedPropertyId && selectedUnitId && (
                   <div className="resident-unit-lock" aria-live="polite">
                     <span className="eyebrow">YOUR ASSIGNED LOCATION</span>
-                    <strong>{properties.find((property) => property.id === selectedPropertyId)?.name}</strong>
-                    <span>Unit {units.find((unit) => unit.id === selectedUnitId)?.unitNumber}</span>
-                    <small>Requests can only be raised for the unit assigned to your account.</small>
+
+                    <strong>
+                      {
+                        properties.find(
+                          (property) => property.id === selectedPropertyId
+                        )?.name
+                      }
+                    </strong>
+
+                    <span>
+                      Unit{" "}
+                      {
+                        units.find((unit) => unit.id === selectedUnitId)
+                          ?.unitNumber
+                      }
+                    </span>
+
+                    <small>
+                      Requests can only be raised for the unit assigned to
+                      your account.
+                    </small>
                   </div>
                 )}
 
-                {!isResident && <div className="form-row">
-                  <div className="form-group flex-1">
-                    <label htmlFor="ticket-property">Property / Store *</label>
-                    <select
-                      id="ticket-property"
-                      value={selectedPropertyId}
-                      onChange={(e) => handlePropertyChange(e.target.value)}
-                      required
-                      disabled={submitting || properties.length === 0}
-                    >
-                      {properties.length === 0 && (
-                        <option value="">No properties found</option>
-                      )}
-                      {properties.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                {!isResident && (
+                  <div className="form-row">
+                    <div className="form-group flex-1">
+                      <label htmlFor="ticket-property">
+                        Property / Store *
+                      </label>
 
-                  <div className="form-group flex-1">
-                    <label htmlFor="ticket-unit">Unit Number *</label>
-                    <select
-                      id="ticket-unit"
-                      value={selectedUnitId}
-                      onChange={(e) => setSelectedUnitId(e.target.value)}
-                      required
-                      disabled={submitting || units.length === 0}
-                    >
-                      {units.length === 0 && (
-                        <option value="">No units available</option>
-                      )}
-                      {units.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          Unit {u.unitNumber}
-                        </option>
-                      ))}
-                    </select>
+                      <select
+                        id="ticket-property"
+                        value={selectedPropertyId}
+                        onChange={(e) =>
+                          handlePropertyChange(e.target.value)
+                        }
+                        required
+                        disabled={submitting || properties.length === 0}
+                      >
+                        {properties.length === 0 && (
+                          <option value="">No properties found</option>
+                        )}
+
+                        {properties.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="form-group flex-1">
+                      <label htmlFor="ticket-unit">Unit Number *</label>
+
+                      <select
+                        id="ticket-unit"
+                        value={selectedUnitId}
+                        onChange={(e) => setSelectedUnitId(e.target.value)}
+                        required
+                        disabled={submitting || units.length === 0}
+                      >
+                        {units.length === 0 && (
+                          <option value="">No units available</option>
+                        )}
+
+                        {units.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            Unit {u.unitNumber}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                </div>}
+                )}
               </>
             )}
           </div>
@@ -330,10 +385,15 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
             >
               Cancel
             </button>
+
             <button
               type="submit"
               className="btn-primary"
-              disabled={submitting || loadingMeta || (isResident && (!residentUnitId || !selectedUnitId))}
+              disabled={
+                submitting ||
+                loadingMeta ||
+                (isResident && (!residentUnitId || !selectedUnitId))
+              }
             >
               {submitting ? "Submitting..." : "Create Ticket"}
             </button>

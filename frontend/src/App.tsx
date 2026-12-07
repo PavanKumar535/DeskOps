@@ -32,6 +32,7 @@ function App() {
     setToken(null);
     setUser(null);
     setSessionError(null);
+    setRetryingSession(false);
     setLoading(false);
   }, []);
 
@@ -46,7 +47,7 @@ function App() {
     clearSession();
   }, [token, clearSession]);
 
-  // Register global 401 handler for expired/invalid tokens
+  // Register global 401 handler for expired or invalid tokens
   useEffect(() => {
     setUnauthorizedHandler(clearSession);
     return () => setUnauthorizedHandler(null);
@@ -58,13 +59,16 @@ function App() {
 
     const runHealthCheck = () => {
       if (document.visibilityState === "hidden") return;
+
       void checkHealth().then((status) => {
         if (active) setHealth(status);
       });
     };
 
     runHealthCheck();
+
     const interval = setInterval(runHealthCheck, 15000);
+
     return () => {
       active = false;
       clearInterval(interval);
@@ -73,34 +77,45 @@ function App() {
 
   const verifyToken = useCallback(
     async (activeToken: string, isCancelled?: () => boolean) => {
-      const res = await apiRequest<{ user: User }>(
-        "/api/v1/auth/me",
-        {},
-        activeToken
-      );
-
-      if (isCancelled?.()) return;
-
-      if (res.success && res.data?.user) {
-        validatedTokenRef.current = activeToken;
-        setUser(res.data.user);
-        setSessionError(null);
-      } else if (
-        res.isAuthError ||
-        (res.status === 404 && res.error === "User not found")
-      ) {
-        // Confirmed authentication failure (401 or deleted user record)
-        clearSession();
-      } else {
-        // Temporary network failure, 5xx, or routing/proxy 404: preserve token
-        setSessionError(
-          res.error ||
-            "Unable to reach the server to verify your session. Your login has been preserved."
+      try {
+        const res = await apiRequest<{ user: User }>(
+          "/api/v1/auth/me",
+          {},
+          activeToken
         );
-      }
 
-      setLoading(false);
-      setRetryingSession(false);
+        if (isCancelled?.()) return;
+
+        if (res.success && res.data?.user) {
+          validatedTokenRef.current = activeToken;
+          setUser(res.data.user);
+          setSessionError(null);
+        } else if (
+          res.isAuthError ||
+          (res.status === 404 && res.error === "User not found")
+        ) {
+          // Confirmed authentication failure
+          clearSession();
+        } else {
+          // Preserve token during temporary server or network issues
+          setSessionError(
+            res.error ||
+              "Unable to reach the server to verify your session. Your login has been preserved."
+          );
+        }
+      } catch {
+        if (isCancelled?.()) return;
+
+        // Preserve token if the verification request fails temporarily
+        setSessionError(
+          "Unable to reach the server to verify your session. Your login has been preserved."
+        );
+      } finally {
+        if (!isCancelled?.()) {
+          setLoading(false);
+          setRetryingSession(false);
+        }
+      }
     },
     [clearSession]
   );
@@ -112,6 +127,7 @@ function App() {
     }
 
     let cancelled = false;
+
     void verifyToken(token, () => cancelled);
 
     return () => {
@@ -123,6 +139,7 @@ function App() {
     validatedTokenRef.current = newToken;
     localStorage.setItem("deskops_token", newToken);
     setSessionError(null);
+    setRetryingSession(false);
     setLoading(false);
     setToken(newToken);
     setUser(loggedInUser);
@@ -130,6 +147,7 @@ function App() {
 
   const handleRetrySession = () => {
     if (!token) return;
+
     setRetryingSession(true);
     setSessionError(null);
     void verifyToken(token);
@@ -157,11 +175,13 @@ function App() {
               <div className="card-header">
                 <h3>Session Connection Issue</h3>
               </div>
+
               <div className="card-body">
                 <div className="alert alert-error">
                   {sessionError ||
                     "Temporary connection issue while restoring your session."}
                 </div>
+
                 <div className="header-actions">
                   <button
                     type="button"
@@ -171,6 +191,7 @@ function App() {
                   >
                     {retryingSession ? "Retrying..." : "Retry Connection"}
                   </button>
+
                   <button
                     type="button"
                     className="btn-cancel"
@@ -192,11 +213,13 @@ function App() {
           )}
         </main>
 
-        {user && <footer className="app-footer">
-          <p>
-            DeskOps &bull; Service operations workspace &bull; Secure by design
-          </p>
-        </footer>}
+        {user && (
+          <footer className="app-footer">
+            <p>
+              DeskOps &bull; Service operations workspace &bull; Secure by design
+            </p>
+          </footer>
+        )}
       </div>
     </ErrorBoundary>
   );

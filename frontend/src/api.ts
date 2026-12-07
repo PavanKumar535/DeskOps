@@ -133,6 +133,7 @@ async function safeParseJson<T = unknown>(
   }
 
   const text = await res.text();
+
   if (!text.trim()) {
     return { parsed: {}, parseFailed: false };
   }
@@ -162,7 +163,8 @@ export async function checkHealth(): Promise<HealthStatus> {
     return {
       api: healthRes.ok && healthData?.status === "success",
       db: dbRes.ok && dbData?.status === "success",
-      message: healthData?.message || (healthRes.ok ? "Connected" : "Backend error"),
+      message:
+        healthData?.message || (healthRes.ok ? "Connected" : "Backend error"),
     };
   } catch {
     return {
@@ -171,6 +173,10 @@ export async function checkHealth(): Promise<HealthStatus> {
       message: "Backend unreachable",
     };
   }
+}
+
+export function getErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
 }
 
 export async function apiRequest<T = unknown>(
@@ -197,9 +203,14 @@ export async function apiRequest<T = unknown>(
     const { parsed, parseFailed } = await safeParseJson<T>(res);
 
     if (parseFailed || !parsed) {
-      if (res.status === 401 && token && !endpoint.startsWith("/api/v1/auth/login")) {
+      if (
+        res.status === 401 &&
+        token &&
+        !endpoint.startsWith("/api/v1/auth/login")
+      ) {
         unauthorizedHandler?.();
       }
+
       return {
         success: false,
         status: res.status,
@@ -212,9 +223,15 @@ export async function apiRequest<T = unknown>(
 
     if (!res.ok || parsed.status === "error") {
       const isAuthError = res.status === 401;
-      if (isAuthError && token && !endpoint.startsWith("/api/v1/auth/login")) {
+
+      if (
+        isAuthError &&
+        token &&
+        !endpoint.startsWith("/api/v1/auth/login")
+      ) {
         unauthorizedHandler?.();
       }
+
       return {
         success: false,
         status: res.status,
@@ -236,9 +253,7 @@ export async function apiRequest<T = unknown>(
       error:
         err instanceof DOMException && err.name === "TimeoutError"
           ? "Request timed out. Please try again."
-          : err instanceof Error
-            ? err.message
-            : "Network error",
+          : getErrorMessage(err, "Network error"),
     };
   }
 }

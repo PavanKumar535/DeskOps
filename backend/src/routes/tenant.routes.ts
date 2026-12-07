@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 import prisma from "../lib/prisma";
 import { UserRole } from "../generated/prisma/enums";
@@ -10,7 +9,13 @@ import { sendSuccess } from "../utils/apiResponse";
 import { getOrganisation } from "../controllers/organisation.controller";
 import * as ticketController from "../controllers/ticket.controller";
 import * as attachmentController from "../controllers/attachment.controller";
-import { getOrganisationUser, listInvitations, listOrganisationUsers, revokeInvitation } from "../controllers/organisation-admin.controller";
+import {
+  getOrganisationUser,
+  listInvitations,
+  listOrganisationUsers,
+  revokeInvitation,
+} from "../controllers/organisation-admin.controller";
+import { getUserStoreId } from "../services/ticket.service";
 
 import {
   createTicketSchema,
@@ -33,13 +38,32 @@ router.get("/organisation", getOrganisation);
 router.get("/admin/users", requireOrganisationAdmin, listOrganisationUsers);
 router.get("/admin/users/:id", requireOrganisationAdmin, getOrganisationUser);
 router.get("/admin/invitations", requireOrganisationAdmin, listInvitations);
-router.post("/admin/invitations/:id/revoke", requireOrganisationAdmin, revokeInvitation);
+router.post(
+  "/admin/invitations/:id/revoke",
+  requireOrganisationAdmin,
+  revokeInvitation
+);
 
-// Properties for tenant UI
+// Properties for tenant UI (Store Managers see only their assigned store)
 router.get("/properties", async (req, res, next) => {
   try {
+    let storeFilter: { id?: string } = {};
+
+    if (req.user?.role === UserRole.STAFF && req.tenantId) {
+      const storeId = await getUserStoreId(req.user.id, req.tenantId);
+
+      if (!storeId) {
+        return sendSuccess(res, { properties: [] });
+      }
+
+      storeFilter = { id: storeId };
+    }
+
     const properties = await prisma.property.findMany({
-      where: { organisationId: req.tenantId },
+      where: {
+        organisationId: req.tenantId,
+        ...storeFilter,
+      },
       include: {
         units: {
           select: { id: true, unitNumber: true },

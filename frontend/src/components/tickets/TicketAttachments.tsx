@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import type { Attachment } from "../../api";
@@ -202,39 +201,72 @@ export function TicketAttachments({
 
   return (
     <section className="ticket-attachments">
-      <h3 className="attachment-heading">
-        Attachments
-      </h3>
+      <h3 className="attachment-heading">Attachments</h3>
 
       <div
-        className={`attachment-upload-field attachment-dropzone ${draggingFile ? "is-dragging" : ""}`}
-        onDragOver={(event) => { event.preventDefault(); if (!loading) setDraggingFile(true); }}
+        className={`attachment-upload-field attachment-dropzone ${
+          draggingFile ? "is-dragging" : ""
+        }`}
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!loading) setDraggingFile(true);
+        }}
         onDragLeave={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDraggingFile(false);
+          if (
+            !event.currentTarget.contains(
+              event.relatedTarget as Node | null
+            )
+          ) {
+            setDraggingFile(false);
+          }
         }}
         onDrop={(event) => {
           event.preventDefault();
           setDraggingFile(false);
-          if (!loading) handleFileChange(event.dataTransfer.files?.[0] || null);
+
+          if (!loading) {
+            handleFileChange(event.dataTransfer.files?.[0] || null);
+          }
         }}
       >
-        <span className="dropzone-icon" aria-hidden="true">↑</span>
-        <span className="dropzone-copy"><strong>Drop a file to attach it</strong><small>or browse from your device · JPG, PNG, WEBP, PDF · up to 10 MB</small></span>
-        <label className="attachment-browse-button" htmlFor={`attachment-file-${ticketId}`}>
+        <span className="dropzone-icon" aria-hidden="true">
+          ↑
+        </span>
+
+        <span className="dropzone-copy">
+          <strong>Drop a file to attach it</strong>
+          <small>
+            or browse from your device · JPG, PNG, WEBP, PDF · up to 10 MB
+          </small>
+        </span>
+
+        <label
+          className="attachment-browse-button"
+          htmlFor={`attachment-file-${ticketId}`}
+        >
           Browse files
-        <input
-          id={`attachment-file-${ticketId}`}
-          type="file"
-          accept=".jpg,.jpeg,.png,.webp,.pdf"
-          disabled={loading}
-          onChange={(event) =>
-            handleFileChange(event.target.files?.[0] || null)
-          }
-          className="attachment-file-input"
-          aria-describedby={`attachment-hint-${ticketId}`}
-        />
+
+          <input
+            id={`attachment-file-${ticketId}`}
+            type="file"
+            accept=".jpg,.jpeg,.png,.webp,.pdf"
+            disabled={loading || !supabase}
+            onChange={(event) =>
+              handleFileChange(event.target.files?.[0] || null)
+            }
+            className="attachment-file-input"
+            aria-describedby={`attachment-hint-${ticketId}`}
+          />
         </label>
-        <p id={`attachment-hint-${ticketId}`} className="attachment-hint">Only approved image and PDF formats are accepted.</p>
+
+        <p
+          id={`attachment-hint-${ticketId}`}
+          className="attachment-hint"
+        >
+          {supabase
+            ? "Only approved image and PDF formats are accepted."
+            : "Attachment storage is not configured in this environment."}
+        </p>
       </div>
 
       {file && (
@@ -260,14 +292,10 @@ export function TicketAttachments({
       )}
 
       <div className="attachment-list-section">
-        <h4 className="attachment-subheading">
-          Uploaded Files
-        </h4>
+        <h4 className="attachment-subheading">Uploaded Files</h4>
 
         {attachments.length === 0 ? (
-          <p className="attachment-empty">
-            No attachments yet.
-          </p>
+          <p className="attachment-empty">No attachments yet.</p>
         ) : (
           <ul className="attachment-list">
             {attachments.map((attachment) => {
@@ -275,10 +303,7 @@ export function TicketAttachments({
               const isImage = attachment.contentType.startsWith("image/");
 
               return (
-                <li
-                  key={attachment.id}
-                  className="attachment-item"
-                >
+                <li key={attachment.id} className="attachment-item">
                   <div className="attachment-row">
                     <div className="attachment-file-meta">
                       <p className="attachment-file-name">

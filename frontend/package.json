@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "demo:video": "node scripts/record-demo-video.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",

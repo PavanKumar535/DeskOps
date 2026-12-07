@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from "react";
+
+import React, { useState, useEffect,} from "react";
 import type { Technician, Ticket } from "../../api";
-import { apiRequest } from "../../api";
+import { apiRequest, getErrorMessage } from "../../api";
 
 interface AssignModalProps {
   ticket: Ticket;
@@ -25,35 +26,35 @@ export const AssignModal: React.FC<AssignModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+
     let cancelled = false;
 
-    const loadTechnicians = async () => {
+    const load = async () => {
+      setError(null);
+      setLoading(true);
+
       try {
         const res = await apiRequest<{ technicians: Technician[] }>(
           "/api/v1/technicians",
           {},
           token
         );
+
         if (cancelled) return;
 
         if (res.success && res.data?.technicians) {
           setTechnicians(res.data.technicians);
-          if (res.data.technicians.length > 0) {
-            setSelectedTechId((prev) =>
-              res.data!.technicians.some((technician) => technician.id === prev)
-                ? prev
-                : res.data!.technicians[0].id
-            );
-          }
-          setError(null);
+          setSelectedTechId((previousId) =>
+            res.data!.technicians.some((technician) => technician.id === previousId)
+              ? previousId
+              : res.data!.technicians[0]?.id || ""
+          );
         } else {
           setError(res.error || "Failed to load technician roster.");
         }
       } catch (err: unknown) {
         if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : "Failed to load technicians"
-          );
+          setError(getErrorMessage(err, "Failed to load technicians"));
         }
       } finally {
         if (!cancelled) {
@@ -62,15 +63,16 @@ export const AssignModal: React.FC<AssignModalProps> = ({
       }
     };
 
-    void loadTechnicians();
+    void load();
 
     return () => {
       cancelled = true;
     };
   }, [isOpen, token]);
 
-  const handleAssign = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAssign = async (event: React.FormEvent) => {
+    event.preventDefault();
+
     if (!selectedTechId) {
       setError("Please select a technician.");
       return;
@@ -93,7 +95,6 @@ export const AssignModal: React.FC<AssignModalProps> = ({
         onAssigned(res.data.ticket);
         onClose();
       } else {
-        // Specifically identify concurrency conflicts (HTTP 409)
         if (
           res.error?.includes("already been assigned") ||
           res.error?.includes("conflict")
@@ -106,11 +107,7 @@ export const AssignModal: React.FC<AssignModalProps> = ({
         }
       }
     } catch (err: unknown) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Network error while assigning ticket."
-      );
+      setError(getErrorMessage(err, "Network error while assigning ticket."));
     } finally {
       setSubmitting(false);
     }
@@ -131,7 +128,7 @@ export const AssignModal: React.FC<AssignModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="assign-ticket-modal-title"
-        onClick={(e) => e.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
       >
         <div className="modal-header">
           <h3 id="assign-ticket-modal-title">Assign Technician to Ticket</h3>
@@ -154,23 +151,19 @@ export const AssignModal: React.FC<AssignModalProps> = ({
             {error && <div className="alert alert-error">{error}</div>}
 
             {loading ? (
-              <div className="loading-state">
-                Loading certified technicians...
-              </div>
+              <div className="loading-state">Loading certified technicians...</div>
             ) : technicians.length === 0 ? (
               <div className="empty-state">
                 <p>No active technicians registered in this organisation.</p>
               </div>
             ) : (
               <div className="form-group">
-                <label htmlFor="technician-select">
-                  Select Certified Technician *
-                </label>
+                <label htmlFor="technician-select">Select Certified Technician *</label>
                 <select
                   id="technician-select"
                   value={selectedTechId}
                   autoFocus
-                  onChange={(e) => setSelectedTechId(e.target.value)}
+                  onChange={(event) => setSelectedTechId(event.target.value)}
                   disabled={submitting}
                   required
                 >
@@ -199,7 +192,7 @@ export const AssignModal: React.FC<AssignModalProps> = ({
             <button
               type="submit"
               className="btn-primary"
-              disabled={submitting || loading || technicians.length === 0}
+              disabled={submitting || loading || technicians.length === 0 || !selectedTechId}
             >
               {submitting ? "Assigning..." : "Confirm Assignment"}
             </button>

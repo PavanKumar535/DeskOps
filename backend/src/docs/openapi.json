@@ -75,7 +75,12 @@
           "title": { "type": "string", "example": "AC unit leaking water" },
           "description": { "type": "string", "example": "Water dripping steadily from ceiling mount in main hall" },
           "category": { "type": "string", "example": "HVAC" },
-          "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"], "default": "MEDIUM", "example": "HIGH" },
+          "priority": {
+            "type": "string",
+            "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"],
+            "default": "MEDIUM",
+            "example": "HIGH"
+          },
           "propertyId": { "type": "string", "format": "uuid" },
           "unitId": { "type": "string", "format": "uuid" }
         }
@@ -98,7 +103,10 @@
         "type": "object",
         "required": ["status"],
         "properties": {
-          "status": { "type": "string", "enum": ["IN_PROGRESS", "ON_HOLD"] }
+          "status": {
+            "type": "string",
+            "enum": ["NEW", "TRIAGED", "ASSIGNED", "IN_PROGRESS", "ON_HOLD", "RESOLVED", "CLOSED", "REOPENED"]
+          }
         }
       },
       "ResolveTicketRequest": {
@@ -117,7 +125,26 @@
         "type": "object",
         "required": ["duplicateTicketId"],
         "properties": {
-          "duplicateTicketId": { "type": "string", "format": "uuid", "description": "ID of duplicate ticket to close and merge into target" }
+          "duplicateTicketId": { "type": "string", "description": "UUID or 8+ character prefix of duplicate ticket to close and merge into target" }
+        }
+      },
+      "CreateCommentRequest": {
+        "type": "object",
+        "required": ["message"],
+        "properties": {
+          "message": { "type": "string", "example": "Technician scheduled for 2 PM inspection." },
+          "visibility": { "type": "string", "enum": ["PUBLIC", "INTERNAL"], "default": "PUBLIC" }
+        }
+      },
+      "InboundEmailWebhookRequest": {
+        "type": "object",
+        "required": ["organisationId", "providerMessageId", "fromEmail", "subject", "body"],
+        "properties": {
+          "organisationId": { "type": "string", "format": "uuid" },
+          "providerMessageId": { "type": "string", "example": "msg-12345" },
+          "fromEmail": { "type": "string", "format": "email", "example": "resident@acme.com" },
+          "subject": { "type": "string", "example": "Heating issue in lobby" },
+          "body": { "type": "string", "example": "Lobby radiator is cold." }
         }
       }
     }
@@ -176,7 +203,11 @@
         "summary": "Register with a verified organisation invitation",
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegistrationRequest" } } }
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegistrationRequest" }
+            }
+          }
         },
         "responses": {
           "201": { "description": "Account created" },
@@ -191,7 +222,11 @@
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateInvitationRequest" } } }
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateInvitationRequest" }
+            }
+          }
         },
         "responses": {
           "201": { "description": "Single-use invitation token created; available only to organisation administrators" },
@@ -213,15 +248,23 @@
           { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["name", "email", "role", "createdAt"] } },
           { "name": "direction", "in": "query", "schema": { "type": "string", "enum": ["asc", "desc"] } }
         ],
-        "responses": { "200": { "description": "Paginated current organisation users" }, "403": { "description": "Organisation administrator access required" } }
+        "responses": {
+          "200": { "description": "Paginated current organisation users" },
+          "403": { "description": "Organisation administrator access required" }
+        }
       }
     },
     "/api/v1/admin/users/{id}": {
       "get": {
         "summary": "Get a user in the current organisation",
         "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "User details without authentication secrets" }, "404": { "description": "User not found in this organisation" } }
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "User details without authentication secrets" },
+          "404": { "description": "User not found in this organisation" }
+        }
       }
     },
     "/api/v1/admin/invitations": {
@@ -235,15 +278,23 @@
           { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
           { "name": "pageSize", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
         ],
-        "responses": { "200": { "description": "Paginated invitation history" }, "403": { "description": "Organisation administrator access required" } }
+        "responses": {
+          "200": { "description": "Paginated invitation history" },
+          "403": { "description": "Organisation administrator access required" }
+        }
       }
     },
     "/api/v1/admin/invitations/{id}/revoke": {
       "post": {
         "summary": "Revoke a pending invitation",
         "security": [{ "bearerAuth": [] }],
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Invitation revoked" }, "404": { "description": "Pending invitation not found in this organisation" } }
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Invitation revoked" },
+          "404": { "description": "Pending invitation not found in this organisation" }
+        }
       }
     },
     "/api/v1/auth/logout": {
@@ -529,6 +580,60 @@
         ],
         "responses": {
           "200": { "description": "Secure signed download URL" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/comments": {
+      "get": {
+        "summary": "List Ticket Comments",
+        "description": "Returns comments for the ticket. Internal comments are filtered out for RESIDENT users.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "List of comments" }
+        }
+      },
+      "post": {
+        "summary": "Create Ticket Comment",
+        "description": "Adds a PUBLIC or INTERNAL comment to the ticket (INTERNAL restricted to non-resident staff).",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateCommentRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Comment created" },
+          "403": { "description": "Residents cannot post internal comments" }
+        }
+      }
+    },
+    "/api/v1/webhooks/inbound-email": {
+      "post": {
+        "summary": "Inbound Email Webhook",
+        "description": "Creates a new ticket or appends a reply comment from an inbound email payload verified via x-webhook-secret.",
+        "parameters": [
+          { "name": "x-webhook-secret", "in": "header", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/InboundEmailWebhookRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Email processed" },
+          "401": { "description": "Invalid webhook secret" }
         }
       }
     }
