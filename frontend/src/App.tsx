@@ -6,6 +6,7 @@ import { Login } from "./components/Login";
 import { Dashboard } from "./components/Dashboard";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./App.css";
+import "./premium.css";
 
 function App() {
   const [token, setToken] = useState<string | null>(() =>
@@ -84,11 +85,14 @@ function App() {
         validatedTokenRef.current = activeToken;
         setUser(res.data.user);
         setSessionError(null);
-      } else if (res.isAuthError || res.status === 404) {
-        // Confirmed authentication failure (expired/invalid token or deleted user)
+      } else if (
+        res.isAuthError ||
+        (res.status === 404 && res.error === "User not found")
+      ) {
+        // Confirmed authentication failure (401 or deleted user record)
         clearSession();
       } else {
-        // Temporary network failure or 5xx: preserve token in localStorage and state
+        // Temporary network failure, 5xx, or routing/proxy 404: preserve token
         setSessionError(
           res.error ||
             "Unable to reach the server to verify your session. Your login has been preserved."
@@ -142,8 +146,8 @@ function App() {
 
   return (
     <ErrorBoundary>
-      <div className="app-layout">
-        <Navbar user={user} health={health} onLogout={handleLogout} />
+      <div className={`app-layout ${user ? "workspace-layout" : "login-layout"}`}>
+        {user && <Navbar user={user} health={health} onLogout={handleLogout} />}
 
         <main className="main-content">
           {!token ? (
@@ -188,12 +192,11 @@ function App() {
           )}
         </main>
 
-        <footer className="app-footer">
+        {user && <footer className="app-footer">
           <p>
-            DeskOps Platform &bull; Milestone M1.2 Walking Skeleton &bull;
-            Node.js 22 &bull; React 18/19 &bull; PostgreSQL 16 &bull; Prisma 7
+            DeskOps &bull; Service operations workspace &bull; Secure by design
           </p>
-        </footer>
+        </footer>}
       </div>
     </ErrorBoundary>
   );

@@ -8,6 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "db:generate": "prisma generate",
+    "db:migrate:deploy": "prisma migrate deploy",
     "seed": "tsx src/scripts/seed.ts",
     "test": "vitest run --no-file-parallelism"
   },

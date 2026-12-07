@@ -6,6 +6,8 @@ type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
 
 interface CreateTicketModalProps {
   token: string;
+  isResident: boolean;
+  residentUnitId?: string | null;
   isOpen: boolean;
   onClose: () => void;
   onTicketCreated: (newTicket: Ticket) => void;
@@ -13,6 +15,8 @@ interface CreateTicketModalProps {
 
 export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   token,
+  isResident,
+  residentUnitId,
   isOpen,
   onClose,
   onTicketCreated,
@@ -45,15 +49,31 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
         if (res.success && res.data?.properties) {
           setProperties(res.data.properties);
-          if (res.data.properties.length > 0) {
+          if (isResident) {
+            const residentProperty = residentUnitId
+              ? res.data.properties.find((property) => property.units?.some((unit) => unit.id === residentUnitId))
+              : undefined;
+            const residentUnit = residentProperty?.units?.find((unit) => unit.id === residentUnitId);
+            if (residentProperty && residentUnit) {
+              setSelectedPropertyId(residentProperty.id);
+              setSelectedUnitId(residentUnit.id);
+              setUnits([residentUnit]);
+              setError(null);
+            } else {
+              setSelectedPropertyId("");
+              setSelectedUnitId("");
+              setUnits([]);
+              setError("Your account does not have a unit assigned in this organisation. Contact your organisation administrator.");
+            }
+          } else if (res.data.properties.length > 0) {
             const firstProp = res.data.properties[0];
             setSelectedPropertyId(firstProp.id);
             setUnits(firstProp.units || []);
             if (firstProp.units && firstProp.units.length > 0) {
               setSelectedUnitId(firstProp.units[0].id);
             }
+            setError(null);
           }
-          setError(null);
         } else {
           setError(
             res.error || "Failed to load properties for this organisation."
@@ -77,7 +97,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, token]);
+  }, [isOpen, token, isResident, residentUnitId]);
 
   const handlePropertyChange = (propertyId: string) => {
     setSelectedPropertyId(propertyId);
@@ -146,14 +166,27 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="modal-overlay"
+      onClick={() => !submitting && onClose()}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !submitting) onClose();
+      }}
+    >
+      <div
+        className="modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-ticket-modal-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
-          <h3>Raise New Maintenance Ticket</h3>
+          <h3 id="create-ticket-modal-title">Raise New Maintenance Ticket</h3>
           <button
             className="btn-close-modal"
-            onClick={onClose}
+            onClick={() => !submitting && onClose()}
             aria-label="Close modal"
+            disabled={submitting}
           >
             &times;
           </button>
@@ -174,6 +207,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   <input
                     id="ticket-title"
                     type="text"
+                    autoFocus
                     placeholder="e.g. Broken water pipe in 2nd floor restroom"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
@@ -233,7 +267,16 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   </div>
                 </div>
 
-                <div className="form-row">
+                {isResident && selectedPropertyId && selectedUnitId && (
+                  <div className="resident-unit-lock" aria-live="polite">
+                    <span className="eyebrow">YOUR ASSIGNED LOCATION</span>
+                    <strong>{properties.find((property) => property.id === selectedPropertyId)?.name}</strong>
+                    <span>Unit {units.find((unit) => unit.id === selectedUnitId)?.unitNumber}</span>
+                    <small>Requests can only be raised for the unit assigned to your account.</small>
+                  </div>
+                )}
+
+                {!isResident && <div className="form-row">
                   <div className="form-group flex-1">
                     <label htmlFor="ticket-property">Property / Store *</label>
                     <select
@@ -273,7 +316,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                       ))}
                     </select>
                   </div>
-                </div>
+                </div>}
               </>
             )}
           </div>
@@ -282,7 +325,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
             <button
               type="button"
               className="btn-cancel"
-              onClick={onClose}
+              onClick={() => !submitting && onClose()}
               disabled={submitting}
             >
               Cancel
@@ -290,7 +333,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
             <button
               type="submit"
               className="btn-primary"
-              disabled={submitting || loadingMeta}
+              disabled={submitting || loadingMeta || (isResident && (!residentUnitId || !selectedUnitId))}
             >
               {submitting ? "Submitting..." : "Create Ticket"}
             </button>

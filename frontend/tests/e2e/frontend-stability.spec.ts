@@ -5,6 +5,7 @@ interface MockUser {
   name: string;
   email: string;
   role: "ORG_ADMIN" | "STAFF" | "TECHNICIAN" | "RESIDENT";
+  unitId?: string | null;
   organisation: { id: string; name: string };
 }
 
@@ -65,6 +66,7 @@ const USERS: Record<MockUser["role"], MockUser> = {
     name: "Robert Resident",
     email: "resident@acme.com",
     role: "RESIDENT",
+    unitId: "unit-1",
     organisation: ORG,
   },
 };
@@ -215,7 +217,164 @@ async function setupEngineIoMock(page: Page) {
 }
 
 test.describe("Phase 1 Frontend Stability & Regression Verification", () => {
-  test("1. REOPENED ticket supports TRIAGED, ASSIGNED, and IN_PROGRESS transitions", async ({
+  test("sign up validates confirmation, reports invitation errors, and returns to sign in", async ({ page }) => {
+    await mockHealthRoutes(page);
+    let registrationAttempts = 0;
+    await page.route("**/api/v1/auth/register", async (route) => {
+      registrationAttempts += 1;
+      await route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({ status: "error", message: "Invitation is invalid, expired, or already used" }),
+      });
+    });
+
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
+    await expect(page.locator("#organisation-id")).toHaveCount(0);
+    await page.getByRole("button", { name: "Sign Up" }).click();
+    await page.getByLabel("Full Name").fill("Invitee Name");
+    await page.getByLabel("Invitation Token").fill("x".repeat(43));
+    await page.getByLabel("Email Address").fill("invitee@example.test");
+    await page.getByLabel("Password", { exact: true }).fill("Password123!");
+    await page.getByLabel("Confirm Password").fill("Different123!");
+    await page.getByRole("button", { name: "Create Account" }).click();
+    await expect(page.getByRole("alert")).toContainText("Passwords do not match");
+    expect(registrationAttempts).toBe(0);
+
+    await page.getByLabel("Confirm Password").fill("Password123!");
+    await page.getByRole("button", { name: "Create Account" }).click();
+    await expect(page.getByRole("alert")).toContainText("Invitation is invalid, expired, or already used");
+    expect(registrationAttempts).toBe(1);
+    await page.getByRole("button", { name: "Sign In" }).first().click();
+    await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
+  });
+
+  test("secure invitation link fragment opens signup with its token prefilled", async ({ page }) => {
+    const token = "secure-invitation-token-value-1234567890";
+    await page.goto(`/#invite?token=${encodeURIComponent(token)}`);
+    await expect(page.getByRole("button", { name: "Sign Up" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByLabel("Invitation Token")).toHaveValue(token);
+  });
+
+  test("invited signup signs in, and sidebar navigation follows hash refresh and browser history", async ({ page }) => {
+    const user: MockUser = { ...USERS.STAFF, id: "user-invited", name: "Invited Teammate", email: "invite@example.test" };
+    const navigableTicket = makeTicket();
+    await mockHealthRoutes(page);
+    await page.route("**/api/v1/**", async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/v1/auth/register") {
+        const payload = request.postDataJSON();
+        expect(payload).toMatchObject({ name: "Invited Teammate", email: user.email, invitationToken: "invite-token-value-12345678901234567890", password: "Password123!", confirmPassword: "Password123!" });
+        expect(payload.role).toBeUndefined();
+        return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ status: "success", data: { userId: user.id } }) });
+      }
+      if (path === "/api/v1/auth/login") {
+        expect(request.postDataJSON()).toEqual({ email: user.email, password: "Password123!" });
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { token: "test-session-token", user } }) });
+      }
+      if (path === "/api/v1/auth/me") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { user } }) });
+      }
+      if (path === "/api/v1/tickets") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { tickets: [navigableTicket] } }) });
+      }
+      if (path === `/api/v1/tickets/${navigableTicket.id}`) {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { ticket: navigableTicket } }) });
+      }
+      if (path.endsWith("/events")) {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { events: navigableTicket.events } }) });
+      }
+      if (path.endsWith("/comments")) {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { comments: [] } }) });
+      }
+      if (path === "/api/v1/properties") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { properties: [] } }) });
+      }
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: {} }) });
+    });
+
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
+    await page.getByRole("button", { name: "Sign Up" }).click();
+    await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
+    await page.getByLabel("Full Name").fill(user.name);
+    await page.getByLabel("Invitation Token").fill("invite-token-value-12345678901234567890");
+    await page.getByLabel("Email Address").fill(user.email);
+    await page.getByLabel("Password", { exact: true }).fill("Password123!");
+    await page.getByLabel("Confirm Password").fill("Password123!");
+    await page.getByRole("button", { name: "Create Account" }).click();
+    await expect(page.getByRole("status")).toContainText("Your account is ready");
+    await page.getByLabel("Password", { exact: true }).fill("Password123!");
+    await page.getByRole("button", { name: "Sign In" }).last().click();
+    await expect(page.getByRole("heading", { name: /Good to have you here/ })).toBeVisible();
+
+    const ticketQueue = page.getByRole("link", { name: /Ticket queue/ });
+    await ticketQueue.click();
+    await expect(ticketQueue).toHaveClass(/active/);
+    await page.reload();
+    await expect(page.getByRole("link", { name: /Ticket queue/ })).toHaveClass(/active/);
+    await page.getByRole("link", { name: "Organisation" }).click();
+    await expect(page.getByRole("link", { name: "Organisation" })).toHaveClass(/active/);
+    await page.goBack();
+    await expect(page.getByRole("link", { name: /Ticket queue/ })).toHaveClass(/active/);
+    await page.locator(".tickets-table tbody tr").first().click();
+    await expect(page.locator(".ticket-detail-view")).toBeVisible();
+    await expect(page.getByRole("link", { name: /Ticket queue/ })).toHaveClass(/active/);
+    await expect(page).toHaveURL(/#ticket-queue\//);
+    await page.reload();
+    await expect(page.locator(".ticket-detail-view")).toBeVisible();
+    await page.goBack();
+    await expect(page.locator(".tickets-section")).toBeVisible();
+    await expect(page.getByRole("link", { name: /Ticket queue/ })).toHaveClass(/active/);
+  });
+
+  test("A silent Socket.IO list sync completes an active refresh loading state", async ({ page }) => {
+    await mockHealthRoutes(page);
+    const socketMock = await setupEngineIoMock(page);
+    let delayNextListRequest = false;
+
+    await page.addInitScript(() => {
+      localStorage.setItem("deskops_token", "refresh-race-token");
+    });
+
+    await page.route("**/api/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/api/v1/auth/me") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "success", data: { user: USERS.ORG_ADMIN } }),
+        });
+      }
+      if (path === "/api/v1/tickets") {
+        if (delayNextListRequest) {
+          delayNextListRequest = false;
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "success", data: { tickets: [makeTicket()] } }),
+        });
+      }
+      return route.fulfill({ status: 404, body: "{}" });
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".tickets-section")).toBeVisible();
+    delayNextListRequest = true;
+    await page.locator(".tickets-section .btn-refresh").click();
+    await page.waitForTimeout(100);
+    await socketMock.pushTicketChanged("11111111-1111-1111-1111-111111111111");
+    await expect(page.locator(".tickets-section .btn-refresh")).toHaveText("Refresh");
+    await expect(page.locator(".tickets-section .btn-refresh")).toBeEnabled();
+    await page.waitForTimeout(1200);
+    await expect(page.locator(".tickets-section .btn-refresh")).toHaveText("Refresh");
+  });
+
+  test("1. Legacy REOPENED tickets must be triaged and unassigned before work", async ({
     page,
   }) => {
     await mockHealthRoutes(page);
@@ -280,7 +439,7 @@ test.describe("Phase 1 Frontend Stability & Regression Verification", () => {
       }
       if (path.endsWith("/triage") && req.method() === "POST") {
         transitionLog.push("POST:TRIAGED");
-        currentTicket = { ...currentTicket, status: "TRIAGED" };
+        currentTicket = { ...currentTicket, status: "TRIAGED", assignedTo: null };
         return route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -294,35 +453,15 @@ test.describe("Phase 1 Frontend Stability & Regression Verification", () => {
     await page.locator(".tickets-table tbody tr").first().click();
 
     await expect(page.locator(".status-reopened")).toHaveText("REOPENED");
-    // All three backend-supported REOPENED transitions are available
+    // Legacy REOPENED can only be normalized by staff/admin through triage.
     await expect(page.locator(".btn-triage")).toHaveText("Re-Triage Ticket");
-    await expect(page.locator("button:has-text('Return to Assigned')")).toBeVisible();
-    await expect(page.locator(".btn-progress")).toHaveText("Resume Work");
-
-    // Verify REOPENED -> ASSIGNED
-    await page.click("button:has-text('Return to Assigned')");
-    await expect(page.locator(".status-assigned")).toHaveText("ASSIGNED");
-
-    // Reset to REOPENED via reload and verify REOPENED -> TRIAGED
-    currentTicket = makeTicket({ status: "REOPENED" });
-    await page.click(".btn-refresh");
-    await expect(page.locator(".status-reopened")).toHaveText("REOPENED");
+    await expect(page.locator(".btn-progress")).toHaveCount(0);
+    await expect(page.locator("button:has-text('Return to Assigned')")).toHaveCount(0);
     await page.click(".btn-triage");
     await page.click(".modal-footer .btn-primary");
     await expect(page.locator(".status-triaged")).toHaveText("TRIAGED");
-
-    // Reset to REOPENED and verify REOPENED -> IN_PROGRESS
-    currentTicket = makeTicket({ status: "REOPENED" });
-    await page.click(".btn-refresh");
-    await expect(page.locator(".status-reopened")).toHaveText("REOPENED");
-    await page.click(".btn-progress");
-    await expect(page.locator(".status-in_progress")).toHaveText("IN_PROGRESS");
-
-    expect(transitionLog).toEqual([
-      "PATCH:ASSIGNED",
-      "POST:TRIAGED",
-      "PATCH:IN_PROGRESS",
-    ]);
+    expect(currentTicket.assignedTo).toBeNull();
+    expect(transitionLog).toEqual(["POST:TRIAGED"]);
   });
 
   test("2. Role-based lifecycle button visibility across RESIDENT, TECHNICIAN, STAFF, and ORG_ADMIN", async ({
@@ -402,7 +541,7 @@ test.describe("Phase 1 Frontend Stability & Regression Verification", () => {
     activeUser = USERS.TECHNICIAN;
     activeTicket = makeTicket({ status: "TRIAGED" });
     await page.reload();
-    await page.locator(".tickets-table tbody tr").first().click();
+    await expect(page.locator(".ticket-detail-view")).toBeVisible();
     await expect(page.locator(".btn-assign")).toHaveCount(0);
     await expect(page.locator("button:has-text('Merge Duplicate Ticket')")).toHaveCount(0);
 
@@ -418,15 +557,14 @@ test.describe("Phase 1 Frontend Stability & Regression Verification", () => {
 
     activeTicket = makeTicket({ status: "REOPENED" });
     await page.click(".btn-refresh");
-    await expect(page.locator(".btn-progress")).toHaveText("Resume Work");
+    await expect(page.locator(".btn-progress")).toHaveCount(0);
     await expect(page.locator(".btn-triage")).toHaveCount(0);
-    await expect(page.locator("button:has-text('Return to Assigned')")).toHaveCount(0);
 
     // STAFF on RESOLVED ticket: Close Ticket & Merge visible
     activeUser = USERS.STAFF;
     activeTicket = makeTicket({ status: "RESOLVED" });
     await page.reload();
-    await page.locator(".tickets-table tbody tr").first().click();
+    await expect(page.locator(".ticket-detail-view")).toBeVisible();
     await expect(page.locator(".btn-close")).toBeVisible();
     await expect(page.locator("button:has-text('Merge Duplicate Ticket')")).toBeVisible();
   });
@@ -673,5 +811,77 @@ test.describe("Phase 1 Frontend Stability & Regression Verification", () => {
     await expect(page.locator("h3:has-text('Something went wrong')")).toBeVisible();
     await expect(page.locator("button:has-text('Try Again')")).toBeVisible();
     await expect(page.locator("button:has-text('Reload Page')")).toBeVisible();
+  });
+
+  test("Login keeps its password control accessible without mobile overflow", async ({ page }) => {
+    await mockHealthRoutes(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await expect(page.locator(".login-story")).toBeVisible();
+    await expect(page.locator(".login-card")).toBeVisible();
+    await expect(page.locator(".login-brand-name")).toContainText("DeskOps");
+    await expect(page.locator("#password")).toHaveAttribute("type", "password");
+    await page.getByRole("button", { name: "Show password" }).click();
+    await expect(page.locator("#password")).toHaveAttribute("type", "text");
+    await page.getByRole("button", { name: "Hide password" }).click();
+    await expect(page.locator("#password")).toHaveAttribute("type", "password");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+
+  test("Residents can create tickets only for their assigned unit on mobile layout", async ({ page }) => {
+    await mockHealthRoutes(page);
+    await setupEngineIoMock(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => localStorage.setItem("deskops_token", "resident-unit-token"));
+    let createdTicket: MockTicket | null = makeTicket({ assignedTo: null });
+    let submittedTicket: Record<string, unknown> | null = null;
+
+    await page.route("**/api/v1/**", async (route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (path === "/api/v1/auth/me") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { user: USERS.RESIDENT } }) });
+      }
+      if (path === "/api/v1/tickets" && req.method() === "GET") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { tickets: createdTicket ? [createdTicket] : [] } }) });
+      }
+      if (path === "/api/v1/properties") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { properties: [
+          { id: "prop-other", name: "Other Property", units: [{ id: "unit-other", unitNumber: "201" }] },
+          { id: "prop-home", name: "Resident Home", units: [{ id: "unit-1", unitNumber: "101" }] },
+        ] } }) });
+      }
+      if (path === "/api/v1/tickets" && req.method() === "POST") {
+        submittedTicket = JSON.parse(req.postData() || "{}");
+        createdTicket = makeTicket({ status: "NEW", assignedTo: null, property: { id: "prop-home", name: "Resident Home", address: "" }, unit: { id: "unit-1", unitNumber: "101" } });
+        return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ status: "success", data: { ticket: createdTicket } }) });
+      }
+      if (path.endsWith("/events")) {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { events: createdTicket?.events || [] } }) });
+      }
+      if (path.endsWith("/comments")) {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { comments: [] } }) });
+      }
+      if (path.startsWith("/api/v1/tickets/") && req.method() === "GET") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "success", data: { ticket: createdTicket } }) });
+      }
+      return route.fulfill({ status: 404, body: "{}" });
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".ticket-mobile-card")).toHaveCount(1);
+    await expect(page.locator(".tickets-table")).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.click(".btn-new-ticket");
+    await expect(page.locator("#ticket-property")).toHaveCount(0);
+    await expect(page.locator("#ticket-unit")).toHaveCount(0);
+    await expect(page.locator(".resident-unit-lock")).toContainText("Unit 101");
+    await page.fill("#ticket-title", "Resident mobile request");
+    await page.fill("#ticket-description", "A maintenance issue in my assigned unit.");
+    await page.click(".modal-footer .btn-primary");
+    await expect(page.locator(".ticket-detail-view")).toBeVisible();
+    expect(submittedTicket?.propertyId).toBe("prop-home");
+    expect(submittedTicket?.unitId).toBe("unit-1");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 });

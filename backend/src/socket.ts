@@ -3,6 +3,7 @@ import { Server } from "socket.io";
 import type { Server as HttpServer } from "http";
 import { verifyToken } from "./utils/jwt";
 import type { AuthenticatedUser } from "./types/express";
+import prisma from "./lib/prisma";
 
 let io: Server | null = null;
 
@@ -43,7 +44,7 @@ export function initializeSocket(httpServer: HttpServer): Server {
   });
 
   // Authenticate every socket connection using the existing JWT.
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth?.token;
 
@@ -51,10 +52,32 @@ export function initializeSocket(httpServer: HttpServer): Server {
         return next(new Error("Authentication required"));
       }
 
-      const user = verifyToken(token) as AuthenticatedUser;
+      const decoded = verifyToken(token) as AuthenticatedUser;
 
-      if (!user.id || !user.organisationId || !user.role) {
+      if (!decoded.id || !decoded.organisationId || !decoded.role) {
         return next(new Error("Invalid user token"));
+      }
+
+      const user = await prisma.user.findUnique({
+        where: {
+          id_organisationId: {
+            id: decoded.id,
+            organisationId: decoded.organisationId,
+          },
+        },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          organisationId: true,
+          unitId: true,
+          tokenVersion: true,
+        },
+      });
+
+      if (!user || user.tokenVersion !== (decoded.tokenVersion ?? 0)) {
+        return next(new Error("Invalid or revoked authentication token"));
       }
 
       socket.data.user = user;
@@ -69,6 +92,7 @@ export function initializeSocket(httpServer: HttpServer): Server {
 
     // Every authenticated user joins only their own organisation room.
     socket.join(`organisation:${user.organisationId}`);
+    socket.join(`user:${user.organisationId}:${user.id}`);
 
     // Residents never join the staff-only room.
     if (user.role !== "RESIDENT") {
@@ -113,4 +137,8 @@ export function emitTicketChanged(
     action,
     updatedAt: new Date().toISOString(),
   });
+}
+
+export function disconnectUserSockets(organisationId: string, userId: string): void {
+  io?.in(`user:${organisationId}:${userId}`).disconnectSockets(true);
 }

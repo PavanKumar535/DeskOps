@@ -36,6 +36,7 @@ export interface User {
   name: string;
   email: string;
   role: string;
+  unitId?: string | null;
   organisation: {
     id: string;
     name: string;
@@ -190,6 +191,7 @@ export async function apiRequest<T = unknown>(
     const res = await fetch(`${API_BASE}${endpoint}`, {
       ...options,
       headers,
+      signal: options.signal ?? AbortSignal.timeout(30_000),
     });
 
     const { parsed, parseFailed } = await safeParseJson<T>(res);
@@ -231,7 +233,12 @@ export async function apiRequest<T = unknown>(
     return {
       success: false,
       isNetworkError: true,
-      error: err instanceof Error ? err.message : "Network error",
+      error:
+        err instanceof DOMException && err.name === "TimeoutError"
+          ? "Request timed out. Please try again."
+          : err instanceof Error
+            ? err.message
+            : "Network error",
     };
   }
 }

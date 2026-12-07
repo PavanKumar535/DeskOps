@@ -2,7 +2,7 @@
 import { Router } from "express";
 import prisma from "../lib/prisma";
 import { UserRole } from "../generated/prisma/enums";
-import { requireAuth } from "../middleware/auth";
+import { requireOrganisationAdmin, requireAuth } from "../middleware/auth";
 import { tenantMiddleware } from "../middleware/tenant";
 import { validateBody } from "../middleware/validate";
 import { sendSuccess } from "../utils/apiResponse";
@@ -10,6 +10,7 @@ import { sendSuccess } from "../utils/apiResponse";
 import { getOrganisation } from "../controllers/organisation.controller";
 import * as ticketController from "../controllers/ticket.controller";
 import * as attachmentController from "../controllers/attachment.controller";
+import { getOrganisationUser, listInvitations, listOrganisationUsers, revokeInvitation } from "../controllers/organisation-admin.controller";
 
 import {
   createTicketSchema,
@@ -27,6 +28,12 @@ router.use(requireAuth, tenantMiddleware);
 
 // Organisation
 router.get("/organisation", getOrganisation);
+
+// Organisation administration. Every query is scoped to the authenticated tenant.
+router.get("/admin/users", requireOrganisationAdmin, listOrganisationUsers);
+router.get("/admin/users/:id", requireOrganisationAdmin, getOrganisationUser);
+router.get("/admin/invitations", requireOrganisationAdmin, listInvitations);
+router.post("/admin/invitations/:id/revoke", requireOrganisationAdmin, revokeInvitation);
 
 // Properties for tenant UI
 router.get("/properties", async (req, res, next) => {

@@ -47,6 +47,7 @@ export function TicketAttachments({
     Record<string, AttachmentPreview>
   >({});
   const [previewLoading, setPreviewLoading] = useState<string | null>(null);
+  const [draggingFile, setDraggingFile] = useState(false);
 
   function handleFileChange(selectedFile: File | null) {
     setMessage("");
@@ -87,6 +88,7 @@ export function TicketAttachments({
         upload: {
           attachment: Attachment;
           storageKey: string;
+          bucket: string;
           token: string;
         };
       }>(
@@ -111,7 +113,7 @@ export function TicketAttachments({
       const upload = uploadUrlResponse.data.upload;
 
       const { error: storageError } = await supabase.storage
-        .from("ticket-attachments")
+        .from(upload.bucket)
         .uploadToSignedUrl(upload.storageKey, upload.token, file);
 
       if (storageError) {
@@ -199,29 +201,44 @@ export function TicketAttachments({
   }
 
   return (
-    <section className="mt-6 rounded-lg border border-gray-200 bg-white p-5">
-      <h3 className="mb-4 text-lg font-semibold text-gray-900">
+    <section className="ticket-attachments">
+      <h3 className="attachment-heading">
         Attachments
       </h3>
 
-      <div className="mb-4">
+      <div
+        className={`attachment-upload-field attachment-dropzone ${draggingFile ? "is-dragging" : ""}`}
+        onDragOver={(event) => { event.preventDefault(); if (!loading) setDraggingFile(true); }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDraggingFile(false);
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDraggingFile(false);
+          if (!loading) handleFileChange(event.dataTransfer.files?.[0] || null);
+        }}
+      >
+        <span className="dropzone-icon" aria-hidden="true">↑</span>
+        <span className="dropzone-copy"><strong>Drop a file to attach it</strong><small>or browse from your device · JPG, PNG, WEBP, PDF · up to 10 MB</small></span>
+        <label className="attachment-browse-button" htmlFor={`attachment-file-${ticketId}`}>
+          Browse files
         <input
+          id={`attachment-file-${ticketId}`}
           type="file"
           accept=".jpg,.jpeg,.png,.webp,.pdf"
           disabled={loading}
           onChange={(event) =>
             handleFileChange(event.target.files?.[0] || null)
           }
-          className="block w-full text-sm text-gray-700"
+          className="attachment-file-input"
+          aria-describedby={`attachment-hint-${ticketId}`}
         />
-
-        <p className="mt-2 text-xs text-gray-500">
-          JPG, PNG, WEBP or PDF · Maximum size 10 MB
-        </p>
+        </label>
+        <p id={`attachment-hint-${ticketId}`} className="attachment-hint">Only approved image and PDF formats are accepted.</p>
       </div>
 
       {file && (
-        <p className="mb-3 text-sm text-gray-700">
+        <p className="attachment-selected">
           Selected: {file.name} (
           {(file.size / (1024 * 1024)).toFixed(2)} MB)
         </p>
@@ -231,28 +248,28 @@ export function TicketAttachments({
         type="button"
         onClick={handleUpload}
         disabled={!file || loading}
-        className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+        className="attachment-upload-button"
       >
         {loading ? "Uploading..." : "Upload Attachment"}
       </button>
 
       {message && (
-        <p className="mt-3 text-sm text-gray-700" role="status">
+        <p className="attachment-message" role="status">
           {message}
         </p>
       )}
 
-      <div className="mt-6">
-        <h4 className="mb-3 font-medium text-gray-900">
+      <div className="attachment-list-section">
+        <h4 className="attachment-subheading">
           Uploaded Files
         </h4>
 
         {attachments.length === 0 ? (
-          <p className="text-sm text-gray-500">
+          <p className="attachment-empty">
             No attachments yet.
           </p>
         ) : (
-          <ul className="space-y-4">
+          <ul className="attachment-list">
             {attachments.map((attachment) => {
               const preview = previewUrls[attachment.id];
               const isImage = attachment.contentType.startsWith("image/");
@@ -260,23 +277,23 @@ export function TicketAttachments({
               return (
                 <li
                   key={attachment.id}
-                  className="rounded-md border border-gray-200 p-3"
+                  className="attachment-item"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-medium text-gray-800">
+                  <div className="attachment-row">
+                    <div className="attachment-file-meta">
+                      <p className="attachment-file-name">
                         {attachment.fileName}
                       </p>
 
-                      <p className="text-xs text-gray-500">
+                      <p className="attachment-file-details">
                         {(attachment.fileSize / (1024 * 1024)).toFixed(2)} MB
                         {" · "}
                         {attachment.contentType}
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span className="rounded bg-gray-100 px-2 py-1 text-xs text-gray-700">
+                    <div className="attachment-actions">
+                      <span className="attachment-status">
                         {attachment.status}
                       </span>
 
@@ -285,7 +302,7 @@ export function TicketAttachments({
                           type="button"
                           onClick={() => handlePreview(attachment)}
                           disabled={previewLoading === attachment.id}
-                          className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                          className="attachment-view-button"
                         >
                           {previewLoading === attachment.id
                             ? "Loading..."
@@ -298,7 +315,7 @@ export function TicketAttachments({
                   </div>
 
                   {attachment.status !== "READY" && (
-                    <p className="mt-2 text-xs text-gray-500">
+                    <p className="attachment-processing-message">
                       {attachment.status === "FAILED"
                         ? "Thumbnail generation failed."
                         : "File is being processed..."}
@@ -306,18 +323,18 @@ export function TicketAttachments({
                   )}
 
                   {preview && (
-                    <div className="mt-4 border-t border-gray-200 pt-4">
+                    <div className="attachment-preview">
                       {isImage ? (
                         <img
                           src={preview.thumbnailUrl || preview.signedUrl}
                           alt={attachment.fileName}
-                          className="max-h-72 max-w-full rounded-md border border-gray-200 object-contain"
+                          className="attachment-image-preview"
                         />
                       ) : (
                         <iframe
                           src={preview.signedUrl}
                           title={attachment.fileName}
-                          className="h-[500px] w-full rounded-md border border-gray-200"
+                          className="attachment-pdf-preview"
                         />
                       )}
 
@@ -325,7 +342,7 @@ export function TicketAttachments({
                         href={preview.signedUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="mt-3 inline-block text-sm font-medium text-blue-600 hover:underline"
+                        className="attachment-download-link"
                       >
                         Open / Download File
                       </a>

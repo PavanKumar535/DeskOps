@@ -8,6 +8,7 @@ export interface AuthenticatedUser {
   organisationId: string;
   unitId?: string | null;
   propertyId?: string | null;
+  tokenVersion?: number;
 }
 
 declare global {

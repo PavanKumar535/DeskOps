@@ -39,7 +39,11 @@ export const AssignModal: React.FC<AssignModalProps> = ({
         if (res.success && res.data?.technicians) {
           setTechnicians(res.data.technicians);
           if (res.data.technicians.length > 0) {
-            setSelectedTechId((prev) => prev || res.data!.technicians[0].id);
+            setSelectedTechId((prev) =>
+              res.data!.technicians.some((technician) => technician.id === prev)
+                ? prev
+                : res.data!.technicians[0].id
+            );
           }
           setError(null);
         } else {
@@ -115,14 +119,27 @@ export const AssignModal: React.FC<AssignModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="modal-overlay"
+      onClick={() => !submitting && onClose()}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !submitting) onClose();
+      }}
+    >
+      <div
+        className="modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="assign-ticket-modal-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
-          <h3>Assign Technician to Ticket</h3>
+          <h3 id="assign-ticket-modal-title">Assign Technician to Ticket</h3>
           <button
             className="btn-close-modal"
-            onClick={onClose}
+            onClick={() => !submitting && onClose()}
             aria-label="Close modal"
+            disabled={submitting}
           >
             &times;
           </button>
@@ -152,6 +169,7 @@ export const AssignModal: React.FC<AssignModalProps> = ({
                 <select
                   id="technician-select"
                   value={selectedTechId}
+                  autoFocus
                   onChange={(e) => setSelectedTechId(e.target.value)}
                   disabled={submitting}
                   required

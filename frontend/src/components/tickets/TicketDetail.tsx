@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import type { User, Ticket, TicketEvent } from "../../api";
 import { apiRequest } from "../../api";
 import type { TicketEventListener } from "../Dashboard";
@@ -69,10 +69,14 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
     useState<CommentVisibility>("PUBLIC");
   const [commentSubmitting, setCommentSubmitting] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
+  const detailRequestSeqRef = useRef(0);
+  const commentsRequestSeqRef = useRef(0);
 
   const canCreateInternal = user.role !== "RESIDENT";
 
   const refreshTicketInBackground = useCallback(async () => {
+    const requestSeq = ++detailRequestSeqRef.current;
+    const commentsRequestSeq = ++commentsRequestSeqRef.current;
     try {
       const [ticketRes, eventsRes, commentsRes] = await Promise.all([
         apiRequest<{ ticket: Ticket }>(
@@ -92,22 +96,20 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
         ),
       ]);
 
-      if (ticketRes.success && ticketRes.data?.ticket) {
-        setTicket(ticketRes.data.ticket);
-        setError(null);
-        if (ticketRes.data.ticket.events) {
-          setEvents(ticketRes.data.ticket.events);
-        }
-      }
+      if (
+        requestSeq !== detailRequestSeqRef.current ||
+        commentsRequestSeq !== commentsRequestSeqRef.current
+      ) return;
+      if (
+        !ticketRes.success || !ticketRes.data?.ticket ||
+        !eventsRes.success || !eventsRes.data?.events ||
+        !commentsRes.success || !commentsRes.data?.comments
+      ) return;
 
-      if (eventsRes.success && eventsRes.data?.events) {
-        setEvents(eventsRes.data.events);
-      }
-
-      if (commentsRes.success && commentsRes.data?.comments) {
-        setComments(commentsRes.data.comments);
-        setCommentsError(null);
-      }
+      setTicket(ticketRes.data.ticket);
+      setEvents(eventsRes.data.events);
+      setComments(commentsRes.data.comments);
+      setCommentsError(null);
     } catch {
       // Preserve current view state on transient background refresh failures
     }
@@ -115,6 +117,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
 
   const fetchComments = useCallback(
     async (showLoader = false) => {
+      const requestSeq = ++commentsRequestSeqRef.current;
       if (showLoader) {
         setCommentsLoading(true);
         setCommentsError(null);
@@ -127,6 +130,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
           token
         );
 
+        if (requestSeq !== commentsRequestSeqRef.current) return;
         if (res.success && res.data?.comments) {
           setComments(res.data.comments);
           setCommentsError(null);
@@ -134,13 +138,13 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
           setCommentsError(res.error || "Failed to load comments");
         }
       } catch (err: unknown) {
-        if (showLoader) {
+        if (requestSeq === commentsRequestSeqRef.current && showLoader) {
           setCommentsError(
             err instanceof Error ? err.message : "Failed to load comments"
           );
         }
       } finally {
-        if (showLoader) {
+        if (showLoader && requestSeq === commentsRequestSeqRef.current) {
           setCommentsLoading(false);
         }
       }
@@ -151,6 +155,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
   // Initial load (loading starts true on mount; state updates occur asynchronously)
   useEffect(() => {
     let cancelled = false;
+    const requestSeq = ++detailRequestSeqRef.current;
 
     const loadInitial = async () => {
       try {
@@ -172,7 +177,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
           ),
         ]);
 
-        if (cancelled) return;
+        if (cancelled || requestSeq !== detailRequestSeqRef.current) return;
 
         if (ticketRes.success && ticketRes.data?.ticket) {
           setTicket(ticketRes.data.ticket);
@@ -195,13 +200,13 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
           setCommentsError(commentsRes.error || "Failed to load comments");
         }
       } catch (err: unknown) {
-        if (!cancelled) {
+        if (!cancelled && requestSeq === detailRequestSeqRef.current) {
           setError(
             err instanceof Error ? err.message : "Failed to fetch ticket"
           );
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && requestSeq === detailRequestSeqRef.current) {
           setLoading(false);
         }
       }
@@ -553,20 +558,24 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
   const canTriage = isAdminOrStaff;
   const canAssign = isAdminOrStaff;
   const canWorkTicket =
-    isAdminOrStaff || user.role === "TECHNICIAN";
+    isAdminOrStaff ||
+    (user.role === "TECHNICIAN" && ticket.assignedTo?.id === user.id);
   const canClose = isAdminOrStaff;
   const canMerge = isAdminOrStaff;
-  const canReopen = isAdminOrStaff || user.role === "RESIDENT";
+  const canReopen =
+    isAdminOrStaff ||
+    (user.role === "RESIDENT" && ticket.creator?.id === user.id);
 
   const showTriageButton =
     (ticket.status === "NEW" || ticket.status === "REOPENED") && canTriage;
-  const showAssignButton = ticket.status === "TRIAGED" && canAssign;
-  const showReturnToAssignedButton =
-    ticket.status === "REOPENED" && canAssign && Boolean(ticket.assignedTo);
+  const showAssignButton =
+    canAssign &&
+    (ticket.status === "TRIAGED" ||
+      Boolean(ticket.assignedTo) &&
+        ["ASSIGNED", "IN_PROGRESS", "ON_HOLD"].includes(ticket.status));
   const showStartOrResumeButton =
     (ticket.status === "ASSIGNED" ||
-      ticket.status === "ON_HOLD" ||
-      ticket.status === "REOPENED") &&
+      ticket.status === "ON_HOLD") &&
     canWorkTicket;
   const showHoldButton = ticket.status === "IN_PROGRESS" && canWorkTicket;
   const showResolveButton = ticket.status === "IN_PROGRESS" && canWorkTicket;
@@ -577,7 +586,6 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
   const hasAnyVisibleAction =
     showTriageButton ||
     showAssignButton ||
-    showReturnToAssignedButton ||
     showStartOrResumeButton ||
     showHoldButton ||
     showResolveButton ||
@@ -749,17 +757,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
               onClick={() => setShowAssignModal(true)}
               disabled={actionLoading}
             >
-              Assign Technician
-            </button>
-          )}
-
-          {showReturnToAssignedButton && (
-            <button
-              className="btn-action btn-assign"
-              onClick={() => void handleStatusChange("ASSIGNED")}
-              disabled={actionLoading}
-            >
-              Return to Assigned
+              {ticket.assignedTo ? "Reassign Technician" : "Assign Technician"}
             </button>
           )}
 
@@ -769,9 +767,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
               onClick={() => void handleStatusChange("IN_PROGRESS")}
               disabled={actionLoading}
             >
-              {ticket.status === "ON_HOLD" || ticket.status === "REOPENED"
-                ? "Resume Work"
-                : "Start Work (In Progress)"}
+              {ticket.status === "ON_HOLD" ? "Resume Work" : "Start Work (In Progress)"}
             </button>
           )}
 
@@ -991,15 +987,19 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
       {showTriageModal && (
         <div
           className="modal-overlay"
-          onClick={() => setShowTriageModal(false)}
+          onClick={() => !actionLoading && setShowTriageModal(false)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !actionLoading) setShowTriageModal(false);
+          }}
         >
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-content" role="dialog" aria-modal="true" aria-labelledby="triage-modal-title" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Triage Ticket</h3>
+              <h3 id="triage-modal-title">Triage Ticket</h3>
 
               <button
                 className="btn-close-modal"
-                onClick={() => setShowTriageModal(false)}
+                onClick={() => !actionLoading && setShowTriageModal(false)}
+                disabled={actionLoading}
               >
                 &times;
               </button>
@@ -1016,8 +1016,10 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
 
                   <select
                     id="triage-prio"
+                    autoFocus
                     value={triagePriority}
                     onChange={(e) => setTriagePriority(e.target.value)}
+                    disabled={actionLoading}
                   >
                     <option value="LOW">Low</option>
                     <option value="MEDIUM">Medium</option>
@@ -1035,6 +1037,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
                     value={triageCategory}
                     onChange={(e) => setTriageCategory(e.target.value)}
                     placeholder="e.g. Electrical, HVAC, Plumbing"
+                    disabled={actionLoading}
                   />
                 </div>
               </div>
@@ -1043,7 +1046,8 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
                 <button
                   type="button"
                   className="btn-cancel"
-                  onClick={() => setShowTriageModal(false)}
+                  onClick={() => !actionLoading && setShowTriageModal(false)}
+                  disabled={actionLoading}
                 >
                   Cancel
                 </button>
@@ -1065,15 +1069,19 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
       {showResolveModal && (
         <div
           className="modal-overlay"
-          onClick={() => setShowResolveModal(false)}
+          onClick={() => !actionLoading && setShowResolveModal(false)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !actionLoading) setShowResolveModal(false);
+          }}
         >
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-content" role="dialog" aria-modal="true" aria-labelledby="resolve-modal-title" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Resolve Maintenance Ticket</h3>
+              <h3 id="resolve-modal-title">Resolve Maintenance Ticket</h3>
 
               <button
                 className="btn-close-modal"
-                onClick={() => setShowResolveModal(false)}
+                onClick={() => !actionLoading && setShowResolveModal(false)}
+                disabled={actionLoading}
               >
                 &times;
               </button>
@@ -1088,10 +1096,12 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
 
                   <textarea
                     id="resolution-notes"
+                    autoFocus
                     rows={4}
                     placeholder="Describe how the issue was fixed, parts replaced, or testing conducted..."
                     value={resolutionNotes}
                     onChange={(e) => setResolutionNotes(e.target.value)}
+                    disabled={actionLoading}
                   />
 
                   <small className="form-hint">
@@ -1105,7 +1115,8 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
                 <button
                   type="button"
                   className="btn-cancel"
-                  onClick={() => setShowResolveModal(false)}
+                  onClick={() => !actionLoading && setShowResolveModal(false)}
+                  disabled={actionLoading}
                 >
                   Cancel
                 </button>
@@ -1127,15 +1138,19 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
       {showReopenModal && (
         <div
           className="modal-overlay"
-          onClick={() => setShowReopenModal(false)}
+          onClick={() => !actionLoading && setShowReopenModal(false)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !actionLoading) setShowReopenModal(false);
+          }}
         >
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-content" role="dialog" aria-modal="true" aria-labelledby="reopen-modal-title" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Reopen Closed Ticket</h3>
+              <h3 id="reopen-modal-title">Reopen Closed Ticket</h3>
 
               <button
                 className="btn-close-modal"
-                onClick={() => setShowReopenModal(false)}
+                onClick={() => !actionLoading && setShowReopenModal(false)}
+                disabled={actionLoading}
               >
                 &times;
               </button>
@@ -1148,11 +1163,13 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
 
                   <textarea
                     id="reopen-reason"
+                    autoFocus
                     rows={3}
                     placeholder="State why the issue has reoccurred or why further work is needed..."
                     value={reopenReason}
                     onChange={(e) => setReopenReason(e.target.value)}
                     required
+                    disabled={actionLoading}
                   />
                 </div>
               </div>
@@ -1161,7 +1178,8 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
                 <button
                   type="button"
                   className="btn-cancel"
-                  onClick={() => setShowReopenModal(false)}
+                  onClick={() => !actionLoading && setShowReopenModal(false)}
+                  disabled={actionLoading}
                 >
                   Cancel
                 </button>
@@ -1187,9 +1205,9 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
             if (!actionLoading) setShowMergeModal(false);
           }}
         >
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-content" role="dialog" aria-modal="true" aria-labelledby="merge-modal-title" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Merge Duplicate Ticket</h3>
+              <h3 id="merge-modal-title">Merge Duplicate Ticket</h3>
 
               <button
                 className="btn-close-modal"
@@ -1214,6 +1232,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
 
                   <input
                     id="duplicate-ticket-id"
+                    autoFocus
                     type="text"
                     value={duplicateTicketId}
                     onChange={(e) => setDuplicateTicketId(e.target.value)}

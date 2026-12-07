@@ -208,14 +208,120 @@ describe("Complete Ticket Lifecycle, Event History, Permissions & Concurrency Su
       expect(res.body.data.ticket.closedAt).toBeDefined();
     });
 
-    it("Step 8: Reopen CLOSED -> REOPENED (Within active window)", async () => {
+    it("Step 8: Reopen CLOSED -> TRIAGED and clear the previous assignment", async () => {
       const res = await request(app)
         .post(`/api/v1/tickets/${testTicketId}/reopen`)
         .set("Authorization", `Bearer ${orgAResidentToken}`)
         .send({ reason: "Thermostat still reading 5 degrees higher than actual." });
 
       expect(res.status).toBe(200);
-      expect(res.body.data.ticket.status).toBe("REOPENED");
+      expect(res.body.data.ticket.status).toBe("TRIAGED");
+      expect(res.body.data.ticket.assignedTo).toBeNull();
+
+      const reopenEvent = await prisma.ticketEvent.findFirst({
+        where: { ticketId: testTicketId, eventType: "TICKET_REOPENED" },
+        orderBy: { createdAt: "desc" },
+      });
+      expect(reopenEvent?.previousStatus).toBe("CLOSED");
+      expect(reopenEvent?.newStatus).toBe("TRIAGED");
+    });
+
+    it("Resident can only reopen a ticket they created", async () => {
+      const otherResident = await prisma.user.findFirstOrThrow({
+        where: { email: "manager@acme.com" },
+      });
+      const closedTicket = await prisma.ticket.create({
+        data: {
+          title: "Another resident closed ticket",
+          description: "Resident must not reopen a ticket created by another user.",
+          status: TicketStatus.CLOSED,
+          organisationId: otherResident.organisationId,
+          propertyId: orgAProp1Id,
+          unitId: orgAUnit1Id,
+          createdById: otherResident.id,
+          reopenUntil: new Date(Date.now() + 60_000),
+        },
+      });
+      const response = await request(app)
+        .post(`/api/v1/tickets/${closedTicket.id}/reopen`)
+        .set("Authorization", `Bearer ${orgAResidentToken}`);
+      expect(response.status).toBe(404);
+      expect((await prisma.ticket.findUniqueOrThrow({ where: { id: closedTicket.id } })).status)
+        .toBe(TicketStatus.CLOSED);
+      expect(await prisma.ticketEvent.count({ where: { ticketId: closedTicket.id } })).toBe(0);
+    });
+
+    it("Technician cannot triage or assign tickets", async () => {
+      const triageResponse = await request(app)
+        .post(`/api/v1/tickets/${testTicketId}/triage`)
+        .set("Authorization", `Bearer ${orgATechToken}`)
+        .send({});
+      expect(triageResponse.status).toBe(403);
+
+      const assignmentResponse = await request(app)
+        .post(`/api/v1/tickets/${testTicketId}/assign`)
+        .set("Authorization", `Bearer ${orgATechToken}`)
+        .send({ technicianId: orgATechId });
+      expect(assignmentResponse.status).toBe(403);
+    });
+
+    it("Technician cannot view or update a reopened ticket after its assignment is cleared", async () => {
+      const detailResponse = await request(app)
+        .get(`/api/v1/tickets/${testTicketId}`)
+        .set("Authorization", `Bearer ${orgATechToken}`);
+      expect(detailResponse.status).toBe(404);
+
+      const progressResponse = await request(app)
+        .patch(`/api/v1/tickets/${testTicketId}/status`)
+        .set("Authorization", `Bearer ${orgATechToken}`)
+        .send({ status: "IN_PROGRESS" });
+      expect(progressResponse.status).toBe(404);
+    });
+
+    it("Concurrent state changes produce one committed state and matching event", async () => {
+      const organisation = await prisma.organisation.findFirstOrThrow({
+        where: { name: "Acme Facilities Management" },
+      });
+      const resident = await prisma.user.findFirstOrThrow({
+        where: { email: "resident@acme.com" },
+      });
+      const ticket = await prisma.ticket.create({
+        data: {
+          title: "Concurrent transition regression",
+          description: "Only one competing transition should be committed.",
+          status: TicketStatus.IN_PROGRESS,
+          organisationId: organisation.id,
+          propertyId: orgAProp1Id,
+          unitId: orgAUnit1Id,
+          createdById: resident.id,
+          assignedToId: orgATechId,
+        },
+      });
+
+      const [holdResponse, resolveResponse] = await Promise.all([
+        request(app)
+          .patch(`/api/v1/tickets/${ticket.id}/status`)
+          .set("Authorization", `Bearer ${orgAAdminToken}`)
+          .send({ status: "ON_HOLD" }),
+        request(app)
+          .post(`/api/v1/tickets/${ticket.id}/resolve`)
+          .set("Authorization", `Bearer ${orgAAdminToken}`)
+          .send({ resolutionNotes: "Concurrent resolution" }),
+      ]);
+
+      expect([holdResponse.status, resolveResponse.status].filter((status) => status === 200))
+        .toHaveLength(1);
+      expect([holdResponse.status, resolveResponse.status].filter((status) => status !== 200)
+        .every((status) => status === 400 || status === 409)).toBe(true);
+
+      const finalTicket = await prisma.ticket.findUniqueOrThrow({
+        where: { id_organisationId: { id: ticket.id, organisationId: organisation.id } },
+      });
+      const events = await prisma.ticketEvent.findMany({
+        where: { ticketId: ticket.id, organisationId: organisation.id },
+      });
+      expect(events).toHaveLength(1);
+      expect(events[0].newStatus).toBe(finalTicket.status);
     });
 
     it("Step 9: Invalid transition rejection (e.g. ASSIGNED to NEW)", async () => {
@@ -241,7 +347,7 @@ describe("Complete Ticket Lifecycle, Event History, Permissions & Concurrency Su
 
       expect(res.status).toBe(400);
       expect(res.body.status).toBe("error");
-      expect(res.body.message).toContain("Invalid ticket status transition");
+      expect(res.body.message).toBe("Validation failed");
     });
 
     it("Step 10: Reopening rejected if reopening window has expired", async () => {
