@@ -39,14 +39,15 @@ describe("Ticket State Machine", () => {
     expect(isValidTransition("RESOLVED", "CLOSED")).toBe(true);
   });
 
-  it("should allow CLOSED to REOPENED", () => {
-    expect(isValidTransition("CLOSED", "REOPENED")).toBe(true);
+  it("should return CLOSED tickets to TRIAGED when reopened", () => {
+    expect(isValidTransition("CLOSED", "TRIAGED")).toBe(true);
+    expect(isValidTransition("CLOSED", "REOPENED")).toBe(false);
   });
 
-  it("should allow REOPENED to move forward", () => {
+  it("should normalize legacy REOPENED tickets through TRIAGED", () => {
     expect(isValidTransition("REOPENED", "TRIAGED")).toBe(true);
-    expect(isValidTransition("REOPENED", "ASSIGNED")).toBe(true);
-    expect(isValidTransition("REOPENED", "IN_PROGRESS")).toBe(true);
+    expect(isValidTransition("REOPENED", "ASSIGNED")).toBe(false);
+    expect(isValidTransition("REOPENED", "IN_PROGRESS")).toBe(false);
   });
 
   it("should reject CLOSED to NEW", () => {

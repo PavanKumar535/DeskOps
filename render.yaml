@@ -8,7 +8,7 @@ services:
     region: oregon
     rootDir: backend
     buildCommand: npm ci --include=dev && npm run db:generate && npm run build
-    startCommand: npm start
+    startCommand: npm run db:migrate:deploy && npm start
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
@@ -23,6 +23,19 @@ services:
         generateValue: true
       - key: CORS_ORIGIN
         value: https://deskops-frontend-staging.onrender.com
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: deskops-redis-staging
+          property: connectionString
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: ticket-attachments
+      - key: INBOUND_EMAIL_WEBHOOK_SECRETS
+        sync: false
 
   # Frontend Static Site
   - type: web
@@ -38,6 +51,15 @@ services:
     envVars:
       - key: VITE_API_URL
         value: https://deskops-backend-staging.onrender.com
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY
+        sync: false
+
+  - type: keyvalue
+    name: deskops-redis-staging
+    plan: free
+    region: oregon
 
 # Staging PostgreSQL Database
 databases:

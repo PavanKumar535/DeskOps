@@ -14,11 +14,11 @@ export const allowedTransitions: Record<TicketStatus, TicketStatus[]> = {
   ],
   [TicketStatus.ON_HOLD]: [TicketStatus.IN_PROGRESS],
   [TicketStatus.RESOLVED]: [TicketStatus.CLOSED],
-  [TicketStatus.CLOSED]: [TicketStatus.REOPENED],
+  // New reopen requests return to triage. REOPENED remains readable as a
+  // legacy persisted state and can be normalized through the existing flow.
+  [TicketStatus.CLOSED]: [TicketStatus.TRIAGED],
   [TicketStatus.REOPENED]: [
     TicketStatus.TRIAGED,
-    TicketStatus.ASSIGNED,
-    TicketStatus.IN_PROGRESS,
   ],
 };
 

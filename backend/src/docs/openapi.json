@@ -48,14 +48,39 @@
           "password": { "type": "string", "example": "AdminPass123!" }
         }
       },
+      "RegistrationRequest": {
+        "type": "object",
+        "required": ["invitationToken", "name", "email", "password", "confirmPassword"],
+        "properties": {
+          "invitationToken": { "type": "string", "description": "Single-use, verified organisation invitation token." },
+          "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+          "email": { "type": "string", "format": "email" },
+          "password": { "type": "string", "minLength": 12 },
+          "confirmPassword": { "type": "string" }
+        }
+      },
+      "CreateInvitationRequest": {
+        "type": "object",
+        "required": ["email", "role"],
+        "properties": {
+          "email": { "type": "string", "format": "email" },
+          "role": { "type": "string", "enum": ["RESIDENT", "STAFF", "TECHNICIAN"] },
+          "unitId": { "type": "string", "format": "uuid", "description": "Required for RESIDENT and STAFF invitations." }
+        }
+      },
       "CreateTicketRequest": {
         "type": "object",
         "required": ["title", "description", "propertyId", "unitId"],
         "properties": {
           "title": { "type": "string", "example": "AC unit leaking water" },
           "description": { "type": "string", "example": "Water dripping steadily from ceiling mount in main hall" },
-          "category": { "type": "string", "example": "Plumbing" },
-          "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"], "example": "HIGH" },
+          "category": { "type": "string", "example": "HVAC" },
+          "priority": {
+            "type": "string",
+            "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"],
+            "default": "MEDIUM",
+            "example": "HIGH"
+          },
           "propertyId": { "type": "string", "format": "uuid" },
           "unitId": { "type": "string", "format": "uuid" }
         }
@@ -64,7 +89,7 @@
         "type": "object",
         "properties": {
           "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"], "example": "HIGH" },
-          "category": { "type": "string", "example": "Critical Plumbing" }
+          "category": { "type": "string", "example": "HVAC" }
         }
       },
       "AssignTicketRequest": {
@@ -78,7 +103,10 @@
         "type": "object",
         "required": ["status"],
         "properties": {
-          "status": { "type": "string", "enum": ["NEW", "TRIAGED", "ASSIGNED", "IN_PROGRESS", "ON_HOLD", "RESOLVED", "CLOSED", "REOPENED"] }
+          "status": {
+            "type": "string",
+            "enum": ["NEW", "TRIAGED", "ASSIGNED", "IN_PROGRESS", "ON_HOLD", "RESOLVED", "CLOSED", "REOPENED"]
+          }
         }
       },
       "ResolveTicketRequest": {
@@ -154,7 +182,7 @@
     "/api/v1/auth/login": {
       "post": {
         "summary": "User Login",
-        "description": "Authenticates user with email and password and sets HTTP-only JWT cookie.",
+        "description": "Authenticates a globally unique email and password. The account's organisation is resolved by the server.",
         "requestBody": {
           "required": true,
           "content": {
@@ -170,9 +198,109 @@
         }
       }
     },
+    "/api/v1/auth/register": {
+      "post": {
+        "summary": "Register with a verified organisation invitation",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegistrationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Account created" },
+          "400": { "description": "Invalid, expired, or already used invitation" },
+          "409": { "description": "Email is already registered" }
+        }
+      }
+    },
+    "/api/v1/auth/invitations": {
+      "post": {
+        "summary": "Create an organisation invitation",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateInvitationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Single-use invitation token created; available only to organisation administrators" },
+          "403": { "description": "Organisation administrator access required" }
+        }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "summary": "List users in the current organisation",
+        "description": "Organisation Admin only. Supports search, role and active status filters, sorting, and pagination. Sensitive authentication fields are omitted.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "search", "in": "query", "schema": { "type": "string" } },
+          { "name": "role", "in": "query", "schema": { "type": "string", "enum": ["ORG_ADMIN", "STAFF", "TECHNICIAN", "RESIDENT"] } },
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["active"] } },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "pageSize", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
+          { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["name", "email", "role", "createdAt"] } },
+          { "name": "direction", "in": "query", "schema": { "type": "string", "enum": ["asc", "desc"] } }
+        ],
+        "responses": {
+          "200": { "description": "Paginated current organisation users" },
+          "403": { "description": "Organisation administrator access required" }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}": {
+      "get": {
+        "summary": "Get a user in the current organisation",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "User details without authentication secrets" },
+          "404": { "description": "User not found in this organisation" }
+        }
+      }
+    },
+    "/api/v1/admin/invitations": {
+      "get": {
+        "summary": "List invitation history for the current organisation",
+        "description": "Raw invitation tokens and hashes are never returned.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "search", "in": "query", "schema": { "type": "string" } },
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["PENDING", "ACCEPTED", "EXPIRED", "REVOKED"] } },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "pageSize", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
+        ],
+        "responses": {
+          "200": { "description": "Paginated invitation history" },
+          "403": { "description": "Organisation administrator access required" }
+        }
+      }
+    },
+    "/api/v1/admin/invitations/{id}/revoke": {
+      "post": {
+        "summary": "Revoke a pending invitation",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Invitation revoked" },
+          "404": { "description": "Pending invitation not found in this organisation" }
+        }
+      }
+    },
     "/api/v1/auth/logout": {
       "post": {
         "summary": "User Logout",
+        "description": "Revokes the current token version for this user, invalidating previously issued access tokens.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": { "description": "Logged out successfully" }
@@ -375,7 +503,7 @@
           }
         },
         "responses": {
-          "200": { "description": "Ticket reopened" },
+          "200": { "description": "Ticket reopened to TRIAGED and technician assignment cleared" },
           "400": { "description": "Reopening window expired" }
         }
       }

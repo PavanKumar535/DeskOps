@@ -66,6 +66,29 @@ async function assertStoreAccess(
   }
 }
 
+function assertRole(actor: AuthenticatedUser, roles: UserRole[], action: string) {
+  if (!roles.includes(actor.role as UserRole)) {
+    throw createServiceError(`Forbidden: You do not have permission to ${action}`, 403);
+  }
+}
+
+const STAFF_AND_ADMINS = [UserRole.STAFF, UserRole.ORG_ADMIN];
+const ALL_TICKET_MANAGERS = [UserRole.STAFF, UserRole.ORG_ADMIN];
+
+function assertCanWorkTicket(
+  ticket: { assignedToId: string | null },
+  actor: AuthenticatedUser
+) {
+  if (actor.role === UserRole.TECHNICIAN && ticket.assignedToId !== actor.id) {
+    throw createServiceError("Ticket not found", 404);
+  }
+  assertRole(actor, [
+    UserRole.STAFF,
+    UserRole.ORG_ADMIN,
+    UserRole.TECHNICIAN,
+  ], "update this ticket");
+}
+
 /**
  * Creates a ticket and records its creation event.
  */
@@ -74,6 +97,7 @@ export async function createTicket(
   actor: AuthenticatedUser,
   input: CreateTicketInput
 ) {
+  assertRole(actor, [UserRole.RESIDENT, UserRole.STAFF, UserRole.ORG_ADMIN], "create tickets");
   return prisma.$transaction(async (tx) => {
     const property = await tx.property.findFirst({
       where: { id: input.propertyId, organisationId },
@@ -103,6 +127,10 @@ export async function createTicket(
           403
         );
       }
+    }
+
+    if (actor.role === UserRole.RESIDENT && (!actor.unitId || actor.unitId !== unit.id)) {
+      throw createServiceError("Residents can only create tickets for their own unit", 403);
     }
 
     const priority =
@@ -165,13 +193,9 @@ export async function getTickets(
 
     where.propertyId = storeId;
   } else if (user.role === UserRole.RESIDENT) {
-    const conditions: any[] = [{ createdById: user.id }];
-
-    if (user.unitId) {
-      conditions.push({ unitId: user.unitId });
-    }
-
-    where.OR = conditions;
+    where.createdById = user.id;
+  } else if (user.role === UserRole.TECHNICIAN) {
+    where.assignedToId = user.id;
   }
 
   return prisma.ticket.findMany({
@@ -253,10 +277,12 @@ export async function getTicketById(
   await assertStoreAccess(ticket, user, organisationId);
 
   if (
-    user.role === UserRole.RESIDENT &&
-    ticket.createdById !== user.id &&
-    ticket.unitId !== user.unitId
+    user.role === UserRole.RESIDENT && ticket.createdById !== user.id
   ) {
+    throw createServiceError("Ticket not found", 404);
+  }
+
+  if (user.role === UserRole.TECHNICIAN && ticket.assignedToId !== user.id) {
     throw createServiceError("Ticket not found", 404);
   }
 
@@ -272,6 +298,7 @@ export async function triageTicket(
   actor: AuthenticatedUser,
   data?: { priority?: string; category?: string }
 ) {
+  assertRole(actor, ALL_TICKET_MANAGERS, "triage tickets");
   return prisma.$transaction(async (tx) => {
     const ticket = await tx.ticket.findFirst({
       where: { id: ticketId, organisationId },
@@ -294,6 +321,10 @@ export async function triageTicket(
       status: TicketStatus.TRIAGED,
     };
 
+    if (ticket.status === TicketStatus.REOPENED) {
+      updateData.assignedToId = null;
+    }
+
     if (data?.priority) {
       updateData.priority = data.priority as TicketPriority;
     }
@@ -302,15 +333,21 @@ export async function triageTicket(
       updateData.category = data.category;
     }
 
-    const updated = await tx.ticket.update({
-      where: { id_organisationId: { id: ticketId, organisationId } },
-      data: updateData,
-      include: {
-        property: true,
-        unit: true,
-        creator: true,
-        assignedTo: true,
+    const changed = await tx.ticket.updateMany({
+      where: {
+        id: ticketId,
+        organisationId,
+        status: ticket.status,
+        assignedToId: ticket.assignedToId,
       },
+      data: updateData,
+    });
+    if (!changed.count) {
+      throw createServiceError("Ticket changed while triaging. Refresh and try again.", 409);
+    }
+    const updated = await tx.ticket.findUniqueOrThrow({
+      where: { id_organisationId: { id: ticketId, organisationId } },
+      include: { property: true, unit: true, creator: true, assignedTo: true },
     });
 
     await tx.ticketEvent.create({
@@ -339,6 +376,7 @@ export async function assignTicket(
   technicianId: string,
   actor: AuthenticatedUser
 ) {
+  assertRole(actor, ALL_TICKET_MANAGERS, "assign technicians");
   return prisma.$transaction(async (tx) => {
     // Check tenant-scoped ticket existence first to avoid leaking technician details.
     const ticket = await tx.ticket.findFirst({
@@ -367,16 +405,40 @@ export async function assignTicket(
       );
     }
 
+    const isReassignment = ticket.assignedToId !== null;
+
+    // Treat a duplicate assignment to the current technician as a conflict,
+    // rather than recording it as a successful reassignment. This also makes
+    // parallel retries of the same initial assignment idempotently conflict.
+    if (ticket.assignedToId === technicianId) {
+      throw createServiceError("Ticket is already assigned to this technician.", 409);
+    }
+
+    const canAssign = ticket.status === TicketStatus.TRIAGED && !isReassignment;
+    const reassignableStatuses: TicketStatus[] = [
+      TicketStatus.ASSIGNED,
+      TicketStatus.IN_PROGRESS,
+      TicketStatus.ON_HOLD,
+    ];
+    const canReassign = isReassignment && reassignableStatuses.includes(ticket.status);
+
+    if (!canAssign && !canReassign) {
+      throw createServiceError(
+        `Cannot assign ticket in status ${ticket.status}. Ticket must be TRIAGED or already assigned and active.`,
+        400
+      );
+    }
+
     const result = await tx.ticket.updateMany({
       where: {
         id: ticketId,
         organisationId,
-        status: TicketStatus.TRIAGED,
-        assignedToId: null,
+        status: ticket.status,
+        assignedToId: ticket.assignedToId,
       },
       data: {
         assignedToId: technicianId,
-        status: TicketStatus.ASSIGNED,
+        ...(canAssign ? { status: TicketStatus.ASSIGNED } : {}),
       },
     });
 
@@ -389,20 +451,7 @@ export async function assignTicket(
         throw createServiceError("Ticket not found", 404);
       }
 
-      if (
-        current.assignedToId !== null ||
-        current.status === TicketStatus.ASSIGNED
-      ) {
-        throw createServiceError(
-          "Ticket has already been assigned to another technician",
-          409
-        );
-      }
-
-      throw createServiceError(
-        `Cannot assign ticket in status ${current.status}. Ticket must be TRIAGED.`,
-        400
-      );
+      throw createServiceError("Ticket changed while assigning. Refresh and try again.", 409);
     }
 
     await tx.ticketEvent.create({
@@ -410,14 +459,16 @@ export async function assignTicket(
         organisationId,
         ticketId,
         actorId: actor.id,
-        eventType: "TICKET_ASSIGNED",
-        previousStatus: TicketStatus.TRIAGED,
-        newStatus: TicketStatus.ASSIGNED,
-        description: `Ticket assigned to ${technician.name} (${technician.email})`,
+        eventType: isReassignment ? "TICKET_REASSIGNED" : "TICKET_ASSIGNED",
+        previousStatus: ticket.status,
+        newStatus: canAssign ? TicketStatus.ASSIGNED : ticket.status,
+        description: isReassignment
+          ? `Ticket reassigned from ${ticket.assignedToId} to ${technician.name} (${technician.email})`
+          : `Ticket assigned to ${technician.name} (${technician.email})`,
       },
     });
 
-    return tx.ticket.findUnique({
+    return tx.ticket.findUniqueOrThrow({
       where: { id_organisationId: { id: ticketId, organisationId } },
       include: {
         property: true,
@@ -448,6 +499,7 @@ export async function resolveTicket(
     }
 
     await assertStoreAccess(ticket, actor, organisationId);
+    assertCanWorkTicket(ticket, actor);
 
     if (!isValidTransition(ticket.status, TicketStatus.RESOLVED)) {
       throw createServiceError(
@@ -461,19 +513,27 @@ export async function resolveTicket(
       now.getTime() + getReopenWindowDurationMs()
     );
 
-    const updated = await tx.ticket.update({
-      where: { id_organisationId: { id: ticketId, organisationId } },
+    const changed = await tx.ticket.updateMany({
+      where: {
+        id: ticketId,
+        organisationId,
+        status: ticket.status,
+        assignedToId: ticket.assignedToId,
+      },
       data: {
         status: TicketStatus.RESOLVED,
         resolvedAt: now,
         reopenUntil,
       },
-      include: {
-        property: true,
-        unit: true,
-        creator: true,
-        assignedTo: true,
-      },
+    });
+
+    if (changed.count === 0) {
+      throw createServiceError("Ticket changed while resolving. Refresh and try again.", 409);
+    }
+
+    const updated = await tx.ticket.findUniqueOrThrow({
+      where: { id_organisationId: { id: ticketId, organisationId } },
+      include: { property: true, unit: true, creator: true, assignedTo: true },
     });
 
     await tx.ticketEvent.create({
@@ -547,19 +607,25 @@ export async function closeTicket(
       ticket.reopenUntil ||
       new Date(now.getTime() + getReopenWindowDurationMs());
 
-    const updated = await tx.ticket.update({
-      where: { id_organisationId: { id: ticketId, organisationId } },
+    const changed = await tx.ticket.updateMany({
+      where: {
+        id: ticketId,
+        organisationId,
+        status: ticket.status,
+        assignedToId: ticket.assignedToId,
+      },
       data: {
         status: TicketStatus.CLOSED,
         closedAt: now,
         reopenUntil,
       },
-      include: {
-        property: true,
-        unit: true,
-        creator: true,
-        assignedTo: true,
-      },
+    });
+    if (!changed.count) {
+      throw createServiceError("Ticket changed while closing. Refresh and try again.", 409);
+    }
+    const updated = await tx.ticket.findUniqueOrThrow({
+      where: { id_organisationId: { id: ticketId, organisationId } },
+      include: { property: true, unit: true, creator: true, assignedTo: true },
     });
 
     await tx.ticketEvent.create({
@@ -587,6 +653,7 @@ export async function reopenTicket(
   actor: AuthenticatedUser,
   reason?: string
 ) {
+  assertRole(actor, [UserRole.RESIDENT, ...STAFF_AND_ADMINS], "reopen tickets");
   return prisma.$transaction(async (tx) => {
     const ticket = await tx.ticket.findFirst({
       where: { id: ticketId, organisationId },
@@ -598,7 +665,11 @@ export async function reopenTicket(
 
     await assertStoreAccess(ticket, actor, organisationId);
 
-    if (!isValidTransition(ticket.status, TicketStatus.REOPENED)) {
+    if (actor.role === UserRole.RESIDENT && ticket.createdById !== actor.id) {
+      throw createServiceError("Ticket not found", 404);
+    }
+
+    if (ticket.status !== TicketStatus.CLOSED) {
       throw createServiceError(
         `Cannot reopen ticket in status ${ticket.status}. Must be CLOSED.`,
         400
@@ -612,17 +683,28 @@ export async function reopenTicket(
       );
     }
 
-    const updated = await tx.ticket.update({
-      where: { id_organisationId: { id: ticketId, organisationId } },
+    const changed = await tx.ticket.updateMany({
+      where: {
+        id: ticketId,
+        organisationId,
+        status: TicketStatus.CLOSED,
+        assignedToId: ticket.assignedToId,
+      },
       data: {
-        status: TicketStatus.REOPENED,
+        status: TicketStatus.TRIAGED,
+        assignedToId: null,
+        resolvedAt: null,
+        closedAt: null,
       },
-      include: {
-        property: true,
-        unit: true,
-        creator: true,
-        assignedTo: true,
-      },
+    });
+
+    if (changed.count === 0) {
+      throw createServiceError("Ticket changed while reopening. Refresh and try again.", 409);
+    }
+
+    const updated = await tx.ticket.findUniqueOrThrow({
+      where: { id_organisationId: { id: ticketId, organisationId } },
+      include: { property: true, unit: true, creator: true, assignedTo: true },
     });
 
     await tx.ticketEvent.create({
@@ -632,7 +714,7 @@ export async function reopenTicket(
         actorId: actor.id,
         eventType: "TICKET_REOPENED",
         previousStatus: ticket.status,
-        newStatus: TicketStatus.REOPENED,
+        newStatus: TicketStatus.TRIAGED,
         description: reason
           ? `Ticket reopened: ${reason}`
           : `Ticket reopened by ${actor.name}`,
@@ -666,9 +748,8 @@ export async function updateTicketStatus({
   }
 
   if (newStatus === TicketStatus.REOPENED) {
-    return reopenTicket(ticketId, organisationId, actor);
+    throw createServiceError("Use the reopen action to reopen a ticket", 400);
   }
-
   return prisma.$transaction(async (tx) => {
     const ticket = await tx.ticket.findFirst({
       where: { id: ticketId, organisationId },
@@ -679,6 +760,11 @@ export async function updateTicketStatus({
     }
 
     await assertStoreAccess(ticket, actor, organisationId);
+    if (newStatus === TicketStatus.IN_PROGRESS || newStatus === TicketStatus.ON_HOLD) {
+      assertCanWorkTicket(ticket, actor);
+    } else {
+      assertRole(actor, STAFF_AND_ADMINS, "change ticket status");
+    }
 
     if (!isValidTransition(ticket.status, newStatus)) {
       throw createServiceError(
@@ -687,15 +773,23 @@ export async function updateTicketStatus({
       );
     }
 
-    const updated = await tx.ticket.update({
-      where: { id_organisationId: { id: ticketId, organisationId } },
-      data: { status: newStatus },
-      include: {
-        property: true,
-        unit: true,
-        creator: true,
-        assignedTo: true,
+    const changed = await tx.ticket.updateMany({
+      where: {
+        id: ticketId,
+        organisationId,
+        status: ticket.status,
+        assignedToId: ticket.assignedToId,
       },
+      data: { status: newStatus },
+    });
+
+    if (changed.count === 0) {
+      throw createServiceError("Ticket changed while updating status. Refresh and try again.", 409);
+    }
+
+    const updated = await tx.ticket.findUniqueOrThrow({
+      where: { id_organisationId: { id: ticketId, organisationId } },
+      include: { property: true, unit: true, creator: true, assignedTo: true },
     });
 
     await tx.ticketEvent.create({
@@ -722,22 +816,14 @@ export async function getTicketEvents(
   organisationId: string,
   actor?: AuthenticatedUser
 ) {
-  const ticket = await prisma.ticket.findUnique({
-    where: {
-      id_organisationId: {
-        id: ticketId,
-        organisationId,
-      },
-    },
-    select: { id: true, propertyId: true },
-  });
-
-  if (!ticket) {
-    throw createServiceError("Ticket not found", 404);
-  }
-
   if (actor) {
-    await assertStoreAccess(ticket, actor, organisationId);
+    await getTicketById(ticketId, organisationId, actor);
+  } else {
+    const ticket = await prisma.ticket.findUnique({
+      where: { id_organisationId: { id: ticketId, organisationId } },
+      select: { id: true },
+    });
+    if (!ticket) throw createServiceError("Ticket not found", 404);
   }
 
   return prisma.ticketEvent.findMany({

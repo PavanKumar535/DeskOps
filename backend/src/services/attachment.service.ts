@@ -80,6 +80,7 @@ export async function createAttachmentUploadUrl(
     return {
       attachment,
       storageKey,
+      bucket: ATTACHMENT_BUCKET,
       signedUrl: data.signedUrl,
       token: data.token,
     };

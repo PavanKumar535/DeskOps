@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from "react";
+
+import React, { useState, useEffect,} from "react";
 import type { Technician, Ticket } from "../../api";
 import { apiRequest, getErrorMessage } from "../../api";
 
@@ -19,40 +20,59 @@ export const AssignModal: React.FC<AssignModalProps> = ({
 }) => {
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [selectedTechId, setSelectedTechId] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadTechnicians = useCallback(async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await apiRequest<{ technicians: Technician[] }>("/api/v1/technicians", {}, token);
-      if (res.success && res.data?.technicians) {
-        setTechnicians(res.data.technicians);
-        if (res.data.technicians.length > 0) {
-          setSelectedTechId(res.data.technicians[0].id);
-        }
-      } else {
-        setError(res.error || "Failed to load technician roster.");
-      }
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, "Failed to load technicians"));
-    } finally {
-      setLoading(false);
-    }
-  }, [token]);
-
   useEffect(() => {
     if (!isOpen) return;
-    const timer = setTimeout(() => {
-      void loadTechnicians();
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [isOpen, loadTechnicians]);
 
-  const handleAssign = async (e: React.FormEvent) => {
-    e.preventDefault();
+    let cancelled = false;
+
+    const load = async () => {
+      setError(null);
+      setLoading(true);
+
+      try {
+        const res = await apiRequest<{ technicians: Technician[] }>(
+          "/api/v1/technicians",
+          {},
+          token
+        );
+
+        if (cancelled) return;
+
+        if (res.success && res.data?.technicians) {
+          setTechnicians(res.data.technicians);
+          setSelectedTechId((previousId) =>
+            res.data!.technicians.some((technician) => technician.id === previousId)
+              ? previousId
+              : res.data!.technicians[0]?.id || ""
+          );
+        } else {
+          setError(res.error || "Failed to load technician roster.");
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setError(getErrorMessage(err, "Failed to load technicians"));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, token]);
+
+  const handleAssign = async (event: React.FormEvent) => {
+    event.preventDefault();
+
     if (!selectedTechId) {
       setError("Please select a technician.");
       return;
@@ -75,9 +95,13 @@ export const AssignModal: React.FC<AssignModalProps> = ({
         onAssigned(res.data.ticket);
         onClose();
       } else {
-        // Specifically identify concurrency conflicts (HTTP 409)
-        if (res.error?.includes("already been assigned") || res.error?.includes("conflict")) {
-          setError("Concurrency Conflict: This ticket was just assigned by another dispatcher or is no longer in TRIAGED status.");
+        if (
+          res.error?.includes("already been assigned") ||
+          res.error?.includes("conflict")
+        ) {
+          setError(
+            "Concurrency Conflict: This ticket was just assigned by another dispatcher or is no longer in TRIAGED status."
+          );
         } else {
           setError(res.error || "Failed to assign ticket.");
         }
@@ -92,11 +116,28 @@ export const AssignModal: React.FC<AssignModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="modal-overlay"
+      onClick={() => !submitting && onClose()}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !submitting) onClose();
+      }}
+    >
+      <div
+        className="modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="assign-ticket-modal-title"
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="modal-header">
-          <h3>Assign Technician to Ticket</h3>
-          <button className="btn-close-modal" onClick={onClose} aria-label="Close modal">
+          <h3 id="assign-ticket-modal-title">Assign Technician to Ticket</h3>
+          <button
+            className="btn-close-modal"
+            onClick={() => !submitting && onClose()}
+            aria-label="Close modal"
+            disabled={submitting}
+          >
             &times;
           </button>
         </div>
@@ -121,7 +162,8 @@ export const AssignModal: React.FC<AssignModalProps> = ({
                 <select
                   id="technician-select"
                   value={selectedTechId}
-                  onChange={(e) => setSelectedTechId(e.target.value)}
+                  autoFocus
+                  onChange={(event) => setSelectedTechId(event.target.value)}
                   disabled={submitting}
                   required
                 >
@@ -150,7 +192,7 @@ export const AssignModal: React.FC<AssignModalProps> = ({
             <button
               type="submit"
               className="btn-primary"
-              disabled={submitting || loading || technicians.length === 0}
+              disabled={submitting || loading || technicians.length === 0 || !selectedTechId}
             >
               {submitting ? "Assigning..." : "Confirm Assignment"}
             </button>

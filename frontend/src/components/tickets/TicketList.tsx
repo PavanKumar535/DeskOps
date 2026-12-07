@@ -9,6 +9,7 @@ interface TicketListProps {
   onSelectTicket: (ticketId: string) => void;
   onCreateTicketClick: () => void;
   organisationName: string;
+  canCreateTicket: boolean;
 }
 
 export const TicketList: React.FC<TicketListProps> = ({
@@ -19,8 +20,10 @@ export const TicketList: React.FC<TicketListProps> = ({
   onSelectTicket,
   onCreateTicketClick,
   organisationName,
+  canCreateTicket,
 }) => {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [priorityFilter, setPriorityFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   const filteredTickets = tickets.filter((t) => {
@@ -32,21 +35,25 @@ export const TicketList: React.FC<TicketListProps> = ({
       (t.property?.name && t.property.name.toLowerCase().includes(searchQuery.toLowerCase())) ||
       (t.assignedTo?.name && t.assignedTo.name.toLowerCase().includes(searchQuery.toLowerCase()));
 
-    return matchesStatus && matchesSearch;
+    const matchesPriority = priorityFilter === "ALL" || t.priority === priorityFilter;
+    return matchesStatus && matchesPriority && matchesSearch;
   });
 
   return (
     <div className="tickets-section">
       <div className="section-header">
-        <div>
+        <div className="ticket-page-heading">
+          <span className="eyebrow">SERVICE DESK</span>
           <h2>Tenant Maintenance Tickets</h2>
-          <p>Tickets scoped exclusively to <strong>{organisationName}</strong></p>
+          <p>Requests for <strong>{organisationName}</strong></p>
         </div>
 
         <div className="header-actions">
-          <button className="btn-secondary btn-new-ticket" onClick={onCreateTicketClick}>
-            + Raise New Ticket
-          </button>
+          {canCreateTicket && (
+            <button className="btn-secondary btn-new-ticket" onClick={onCreateTicketClick}>
+              + Raise New Ticket
+            </button>
+          )}
           <button className="btn-refresh" onClick={onRefresh} disabled={loading}>
             {loading ? "Refreshing..." : "Refresh"}
           </button>
@@ -65,7 +72,7 @@ export const TicketList: React.FC<TicketListProps> = ({
         </div>
 
         <div className="status-filter">
-          <label htmlFor="filter-status">Status:</label>
+          <label htmlFor="filter-status">Status</label>
           <select
             id="filter-status"
             value={statusFilter}
@@ -80,6 +87,14 @@ export const TicketList: React.FC<TicketListProps> = ({
             <option value="RESOLVED">Resolved</option>
             <option value="CLOSED">Closed</option>
             <option value="REOPENED">Reopened</option>
+          </select>
+          <label htmlFor="filter-priority">Priority</label>
+          <select id="filter-priority" value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}>
+            <option value="ALL">All priorities</option>
+            <option value="URGENT">Urgent</option>
+            <option value="HIGH">High</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="LOW">Low</option>
           </select>
         </div>
       </div>
@@ -98,7 +113,7 @@ export const TicketList: React.FC<TicketListProps> = ({
               ? "No tickets found for this organisation. Raise your first ticket!"
               : "No tickets match your search or filter criteria."}
           </p>
-          {tickets.length === 0 && (
+          {tickets.length === 0 && canCreateTicket && (
             <button className="btn-primary" onClick={onCreateTicketClick}>
               + Raise New Ticket
             </button>
@@ -169,6 +184,17 @@ export const TicketList: React.FC<TicketListProps> = ({
               ))}
             </tbody>
           </table>
+          <div className="ticket-mobile-list">
+            {filteredTickets.map((ticket) => (
+              <article className="ticket-mobile-card" key={`mobile-${ticket.id}`} onClick={() => onSelectTicket(ticket.id)}>
+                <div className="mobile-ticket-top"><code>#{ticket.id.substring(0, 8)}</code><span className={`status-tag status-${ticket.status.toLowerCase()}`}>{ticket.status.replace("_", " ")}</span></div>
+                <h3>{ticket.title}</h3><p>{ticket.description}</p>
+                <div className="mobile-ticket-meta"><span className={`priority-tag priority-${ticket.priority.toLowerCase()}`}>{ticket.priority}</span><span>{ticket.property?.name || "No property"} · Unit {ticket.unit?.unitNumber || "N/A"}</span></div>
+                <div className="mobile-ticket-foot"><span>{ticket.assignedTo?.name || "Unassigned"}</span><span>{ticket.creator?.name || "Resident"}</span></div>
+                <button className="btn-view-ticket" onClick={(event) => { event.stopPropagation(); onSelectTicket(ticket.id); }}>Open request →</button>
+              </article>
+            ))}
+          </div>
         </div>
       )}
     </div>

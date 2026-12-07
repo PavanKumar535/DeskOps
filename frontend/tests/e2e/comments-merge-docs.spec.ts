@@ -15,31 +15,26 @@ test.describe("DeskOps Extended Verification: Comments, CR-1 Merge, FR-1.08 & Op
     await page.click("button[type='submit']");
     await expect(page.locator(".dashboard-container")).toBeVisible();
 
-    // Create Primary Ticket in Acme Tower
+    // Create Primary Ticket in resident's assigned property (Acme Tower)
     await page.click(".btn-new-ticket");
     await page.fill("#ticket-title", primaryTitle);
     await page.fill("#ticket-description", "Primary water leak issue.");
-    await page.waitForSelector("#ticket-property option:not([value=''])", { state: "attached" });
-    const towerOption = await page
-      .locator("#ticket-property option", { hasText: "Acme Tower" })
-      .getAttribute("value");
-    if (towerOption) {
-      await page.selectOption("#ticket-property", towerOption);
-    }
-    await page.waitForSelector("#ticket-unit option:not([value=''])", { state: "attached" });
+
+    await expect(page.locator(".resident-unit-lock")).toBeVisible();
+    await expect(page.locator(".resident-unit-lock")).toContainText("Acme Tower");
+
     await page.click(".modal-footer .btn-primary");
     await expect(page.locator(".ticket-detail-view")).toBeVisible();
 
-    // Create Duplicate Ticket in Acme Tower
+    // Create Duplicate Ticket in resident's assigned property (Acme Tower)
     await page.click(".btn-back");
     await page.click(".btn-new-ticket");
     await page.fill("#ticket-title", duplicateTitle);
     await page.fill("#ticket-description", "Duplicate water leak issue.");
-    await page.waitForSelector("#ticket-property option:not([value=''])", { state: "attached" });
-    if (towerOption) {
-      await page.selectOption("#ticket-property", towerOption);
-    }
-    await page.waitForSelector("#ticket-unit option:not([value=''])", { state: "attached" });
+
+    await expect(page.locator(".resident-unit-lock")).toBeVisible();
+    await expect(page.locator(".resident-unit-lock")).toContainText("Acme Tower");
+
     await page.click(".modal-footer .btn-primary");
     await expect(page.locator(".ticket-detail-view")).toBeVisible();
 
@@ -48,7 +43,11 @@ test.describe("DeskOps Extended Verification: Comments, CR-1 Merge, FR-1.08 & Op
 
     await page.fill("#ticket-comment", `Dup comment ${timestamp}`);
     await page.click("button:has-text('Post Comment')");
-    await expect(page.locator(".ticket-comment-item", { hasText: `Dup comment ${timestamp}` })).toBeVisible();
+    await expect(
+      page.locator(".ticket-comment-item", {
+        hasText: `Dup comment ${timestamp}`,
+      })
+    ).toBeVisible();
 
     await page.click(".btn-back");
     await page.click(".btn-logout");
@@ -66,18 +65,33 @@ test.describe("DeskOps Extended Verification: Comments, CR-1 Merge, FR-1.08 & Op
     await page.selectOption("#comment-visibility", "PUBLIC");
     await page.fill("#ticket-comment", `Public note ${timestamp}`);
     await page.click("button:has-text('Post Comment')");
-    await expect(page.locator(".ticket-comment-item", { hasText: `Public note ${timestamp}` })).toBeVisible();
+    await expect(
+      page.locator(".ticket-comment-item", {
+        hasText: `Public note ${timestamp}`,
+      })
+    ).toBeVisible();
 
     await page.selectOption("#comment-visibility", "INTERNAL");
     await page.fill("#ticket-comment", `Internal secret ${timestamp}`);
     await page.click("button:has-text('Post Comment')");
-    await expect(page.locator(".ticket-comment-item", { hasText: `Internal secret ${timestamp}` })).toBeVisible();
+    await expect(
+      page.locator(".ticket-comment-item", {
+        hasText: `Internal secret ${timestamp}`,
+      })
+    ).toBeVisible();
 
     await page.click("button:has-text('Merge Duplicate Ticket')");
     await page.fill("#duplicate-ticket-id", duplicateShortId);
     await page.click(".modal-footer button:has-text('Confirm Merge')");
-    await expect(page.locator(".alert-success")).toContainText("Tickets merged successfully");
-    await expect(page.locator(".ticket-comment-item", { hasText: `Dup comment ${timestamp}` })).toBeVisible();
+
+    await expect(page.locator(".alert-success")).toContainText(
+      "Tickets merged successfully"
+    );
+    await expect(
+      page.locator(".ticket-comment-item", {
+        hasText: `Dup comment ${timestamp}`,
+      })
+    ).toBeVisible();
 
     await page.click(".btn-back");
     await page.click(".btn-logout");
@@ -86,11 +100,22 @@ test.describe("DeskOps Extended Verification: Comments, CR-1 Merge, FR-1.08 & Op
     await page.fill("#email", "resident@acme.com");
     await page.fill("#password", "Password123!");
     await page.click("button[type='submit']");
+    await expect(page.locator(".dashboard-container")).toBeVisible();
+
     await page.fill(".search-box input", primaryTitle);
     await page.locator(".tickets-table tbody tr", { hasText: primaryTitle }).click();
 
-    await expect(page.locator(".ticket-comment-item", { hasText: `Public note ${timestamp}` })).toBeVisible();
-    await expect(page.locator(".ticket-comment-item", { hasText: `Internal secret ${timestamp}` })).toHaveCount(0);
+    await expect(
+      page.locator(".ticket-comment-item", {
+        hasText: `Public note ${timestamp}`,
+      })
+    ).toBeVisible();
+
+    await expect(
+      page.locator(".ticket-comment-item", {
+        hasText: `Internal secret ${timestamp}`,
+      })
+    ).toHaveCount(0);
   });
 
   test("2. FR-1.08 Store Manager only sees assigned store (Acme Tower) and not Acme Plaza", async ({ page }) => {
@@ -104,14 +129,25 @@ test.describe("DeskOps Extended Verification: Comments, CR-1 Merge, FR-1.08 & Op
     await page.click(".btn-new-ticket");
     await page.fill("#ticket-title", store2Title);
     await page.fill("#ticket-description", "Store 2 restricted maintenance request.");
-    await page.waitForSelector("#ticket-property option:not([value=''])", { state: "attached" });
+
+    await page.waitForSelector(
+      "#ticket-property option:not([value=''])",
+      { state: "attached" }
+    );
+
     const plazaOption = await page
       .locator("#ticket-property option", { hasText: "Acme Plaza" })
       .getAttribute("value");
-    if (plazaOption) {
-      await page.selectOption("#ticket-property", plazaOption);
-    }
-    await page.waitForSelector("#ticket-unit option:not([value=''])", { state: "attached" });
+
+    expect(plazaOption).toBeTruthy();
+
+    await page.selectOption("#ticket-property", plazaOption!);
+
+    await page.waitForSelector(
+      "#ticket-unit option:not([value=''])",
+      { state: "attached" }
+    );
+
     await page.click(".modal-footer .btn-primary");
     await expect(page.locator(".ticket-detail-view")).toBeVisible();
 
@@ -124,6 +160,8 @@ test.describe("DeskOps Extended Verification: Comments, CR-1 Merge, FR-1.08 & Op
     await page.click("button[type='submit']");
     await expect(page.locator(".dashboard-container")).toBeVisible();
 
-    await expect(page.locator(".tickets-table tbody tr", { hasText: store2Title })).toHaveCount(0);
+    await expect(
+      page.locator(".tickets-table tbody tr", { hasText: store2Title })
+    ).toHaveCount(0);
   });
 });

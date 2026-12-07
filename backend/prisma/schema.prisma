@@ -65,6 +65,7 @@ model Organisation {
   clientRules    ClientRule[]
   skills         TechnicianSkill[]
   coverage       TechnicianPropertyCoverage[]
+  invitations    UserInvitation[]
 }
 
 model User {
@@ -72,6 +73,7 @@ model User {
   name           String
   email          String
   password       String
+  tokenVersion   Int      @default(0)
   role           UserRole @default(RESIDENT)
   organisationId String
   unitId         String?
@@ -90,10 +92,31 @@ model User {
   watchedTickets      TicketWatcher[]
   uploadedAttachments Attachment[]
   auditLogs           AuditLog[]
+  sentInvitations     UserInvitation[]
 
-  @@unique([email, organisationId])
+  @@unique([email])
   @@unique([id, organisationId])
   @@index([organisationId, role])
+}
+
+model UserInvitation {
+  id             String    @id @default(uuid())
+  organisationId String
+  email          String
+  role           UserRole
+  unitId         String?
+  tokenHash      String    @unique
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  revokedAt      DateTime?
+  createdById    String
+  createdAt      DateTime  @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  createdBy    User         @relation(fields: [createdById, organisationId], references: [id, organisationId])
+  unit         Unit?        @relation(fields: [unitId, organisationId], references: [id, organisationId])
+
+  @@index([organisationId, email, expiresAt])
 }
 
 model Property {
@@ -125,6 +148,7 @@ model Unit {
   property     Property @relation(fields: [propertyId, organisationId], references: [id, organisationId])
   residents    User[]
   tickets      Ticket[]
+  invitations  UserInvitation[]
 
   @@unique([propertyId, unitNumber])
   @@unique([id, organisationId])

@@ -1331,3 +1331,70 @@ body {
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
+
+/* Attachment panel */
+.ticket-attachments {
+  margin-top: 1.5rem;
+  padding: 1.25rem;
+  border: 1px solid #334155;
+  border-radius: 0.75rem;
+  background: #1e293b;
+  color: #e2e8f0;
+}
+.attachment-heading, .attachment-subheading { color: #f8fafc; font-weight: 650; }
+.attachment-heading { margin-bottom: 1rem; font-size: 1.125rem; }
+.attachment-subheading { margin-bottom: 0.75rem; }
+.attachment-upload-field { margin-bottom: 1rem; }
+.attachment-file-input { width: 100%; color: #cbd5e1; }
+.attachment-hint, .attachment-file-details, .attachment-empty,
+.attachment-processing-message { margin-top: 0.5rem; color: #94a3b8; font-size: 0.8rem; }
+.attachment-selected { margin: 0 0 0.75rem; color: #cbd5e1; font-size: 0.875rem; }
+.attachment-upload-button, .attachment-view-button {
+  border: 0; border-radius: 0.375rem; background: #2563eb; color: #fff;
+  cursor: pointer; font-weight: 600;
+}
+.attachment-upload-button { padding: 0.6rem 1rem; }
+.attachment-view-button { padding: 0.4rem 0.7rem; font-size: 0.8rem; }
+.attachment-upload-button:disabled, .attachment-view-button:disabled { cursor: not-allowed; opacity: 0.55; }
+.attachment-message { margin-top: 0.75rem; color: #cbd5e1; font-size: 0.875rem; }
+.attachment-list-section { margin-top: 1.5rem; }
+.attachment-list { display: grid; gap: 1rem; list-style: none; }
+.attachment-item { padding: 0.85rem; border: 1px solid #334155; border-radius: 0.5rem; }
+.attachment-row, .attachment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.attachment-row { justify-content: space-between; }
+.attachment-file-meta { min-width: 0; }
+.attachment-file-name { overflow-wrap: anywhere; color: #f1f5f9; font-size: 0.9rem; font-weight: 600; }
+.attachment-status { padding: 0.25rem 0.5rem; border-radius: 0.3rem; background: #334155; color: #cbd5e1; font-size: 0.75rem; }
+.attachment-preview { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #334155; }
+.attachment-image-preview { display: block; max-width: 100%; max-height: 18rem; border: 1px solid #334155; border-radius: 0.4rem; object-fit: contain; }
+.attachment-pdf-preview { width: 100%; height: min(500px, 65vh); border: 1px solid #334155; border-radius: 0.4rem; }
+.attachment-download-link { display: inline-block; margin-top: 0.75rem; color: #7dd3fc; font-size: 0.875rem; font-weight: 600; }
+
+@media (max-width: 900px) {
+  .navbar { padding: 0.85rem 1rem; flex-wrap: wrap; gap: 0.75rem; }
+  .navbar-actions { gap: 0.75rem; flex-wrap: wrap; }
+  .user-profile { gap: 0.6rem; padding-left: 0.75rem; }
+  .main-content { padding: 1rem; }
+  .grid-overview { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+  .section-header { align-items: flex-start; flex-direction: column; gap: 0.75rem; }
+  .header-actions { flex-wrap: wrap; }
+  .ticket-main-header { align-items: flex-start; flex-direction: column; gap: 0.75rem; }
+}
+
+@media (max-width: 600px) {
+  .navbar { align-items: flex-start; flex-direction: column; }
+  .navbar-actions { width: 100%; justify-content: space-between; }
+  .user-profile { border-left: 0; padding-left: 0; }
+  .main-content { padding: 0.75rem; }
+  .grid-overview { grid-template-columns: minmax(0, 1fr); }
+  .table-filter-bar { align-items: stretch; flex-direction: column; }
+  .search-box, .status-filter { width: 100%; min-width: 0; }
+  .tickets-table { min-width: 900px; }
+  .modal-overlay { padding: 0.5rem; align-items: flex-start; overflow-y: auto; }
+  .modal-content { max-height: calc(100dvh - 1rem); overflow-y: auto; }
+  .form-row { flex-direction: column; gap: 0; }
+  .ticket-actions-toolbar { align-items: stretch; }
+  .ticket-actions-toolbar button { max-width: 100%; }
+  .timeline-header { align-items: flex-start; flex-direction: column; gap: 0.35rem; }
+  .app-footer { padding: 1rem 0.75rem; }
+}

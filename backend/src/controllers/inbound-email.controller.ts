@@ -1,5 +1,6 @@
 
 import { Request, Response } from "express";
+import { timingSafeEqual } from "crypto";
 import prisma from "../lib/prisma";
 import {
   UserRole,
@@ -10,27 +11,52 @@ import {
 
 const REPLY_TOKEN_REGEX = /\[TICKET-REPLY:([a-f0-9-]+)\]/i;
 
+function isValidWebhookSecret(organisationId: string, supplied: string | undefined) {
+  if (!supplied) return false;
+  let tenantSecrets: unknown;
+  try {
+    tenantSecrets = JSON.parse(process.env.INBOUND_EMAIL_WEBHOOK_SECRETS || "{}");
+  } catch {
+    return false;
+  }
+  if (!tenantSecrets || typeof tenantSecrets !== "object" || Array.isArray(tenantSecrets)) {
+    return false;
+  }
+  const configured = (tenantSecrets as Record<string, unknown>)[organisationId];
+  if (typeof configured !== "string" || !configured.trim() || !supplied.trim()) {
+  return false;
+}
+  const expectedBuffer = Buffer.from(configured);
+  const suppliedBuffer = Buffer.from(supplied);
+  return expectedBuffer.length === suppliedBuffer.length &&
+    timingSafeEqual(expectedBuffer, suppliedBuffer);
+}
+
 export async function inboundEmailController(
   req: Request,
   res: Response
 ) {
   try {
-    const secret = process.env.INBOUND_EMAIL_WEBHOOK_SECRET;
-
-    if (!secret || req.header("x-webhook-secret") !== secret) {
+    const requestedOrganisationId = req.body?.organisationId;
+    if (
+      typeof requestedOrganisationId !== "string" ||
+      !isValidWebhookSecret(requestedOrganisationId, req.header("x-webhook-secret"))
+    ) {
       return res.status(401).json({
         success: false,
-        message: "Invalid webhook secret",
+        message: "Invalid webhook credentials",
       });
     }
 
     const {
-      organisationId,
+      organisationId: payloadOrganisationId,
       providerMessageId,
       fromEmail,
       subject,
       body,
     } = req.body ?? {};
+
+    const organisationId = payloadOrganisationId as string;
 
     if (
       !organisationId ||
@@ -55,12 +81,10 @@ export async function inboundEmailController(
 
     const result = await prisma.$transaction(async (tx) => {
       // Find the sender inside the supplied organisation.
-      const resident = await tx.user.findUnique({
+      const resident = await tx.user.findFirst({
         where: {
-          email_organisationId: {
-            email: senderEmail,
-            organisationId,
-          },
+          email: { equals: senderEmail, mode: "insensitive" },
+          organisationId,
         },
       });
 

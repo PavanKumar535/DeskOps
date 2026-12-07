@@ -11,7 +11,7 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
 
   test("1. Login, Dashboard & Unauthenticated Access Control", async ({ page }) => {
     await expect(page.locator(".login-card")).toBeVisible();
-    await expect(page.locator(".brand-title")).toHaveText("DeskOps");
+    await expect(page.locator(".login-brand-name")).toContainText("DeskOps");
 
     await page.fill("#email", "admin@acme.com");
     await page.fill("#password", "InvalidPassword999!");
@@ -50,8 +50,9 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     await page.selectOption("#ticket-priority", "HIGH");
     await page.selectOption("#ticket-category", "Plumbing");
 
-    await page.waitForSelector("#ticket-property option:not([value=''])", { state: "attached" });
-    await page.waitForSelector("#ticket-unit option:not([value=''])", { state: "attached" });
+    await expect(page.locator("#ticket-property")).toHaveCount(0);
+    await expect(page.locator("#ticket-unit")).toHaveCount(0);
+    await expect(page.locator(".resident-unit-lock")).toBeVisible();
 
     await page.click(".modal-footer .btn-primary");
 
@@ -59,13 +60,13 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     await expect(page.locator(".ticket-detail-view")).toBeVisible({ timeout: 10000 });
     await expect(page.locator(".ticket-title")).toHaveText(ticketTitle);
     await expect(page.locator(".status-new")).toHaveText("NEW");
-    await expect(page.locator(".priority-high")).toHaveText("HIGH");
+    await expect(page.locator("#ticket-queue .ticket-detail-view .priority-high")).toHaveText("HIGH");
 
     await expect(page.locator(".event-badge-created")).toBeVisible();
     await expect(page.locator(".timeline-desc")).toContainText("Ticket created by");
   });
 
-  test("3. Complete Ticket Lifecycle (NEW -> TRIAGED -> ASSIGNED -> IN_PROGRESS -> ON_HOLD -> IN_PROGRESS -> RESOLVED -> CLOSED -> REOPENED)", async ({
+  test("3. Complete Ticket Lifecycle (including reopen to TRIAGED and reassignment)", async ({
     page,
   }) => {
     await page.fill("#email", "admin@acme.com");
@@ -92,7 +93,7 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     await page.click(".modal-footer .btn-primary");
 
     await expect(page.locator(".status-triaged")).toHaveText("TRIAGED", { timeout: 10000 });
-    await expect(page.locator(".priority-urgent")).toHaveText("URGENT");
+    await expect(page.locator("#ticket-queue .ticket-detail-view .priority-urgent")).toHaveText("URGENT");
     await expect(page.locator(".event-badge-triaged")).toBeVisible();
 
     // TRIAGED -> ASSIGNED
@@ -137,7 +138,7 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     await expect(page.locator(".status-closed")).toHaveText("CLOSED", { timeout: 10000 });
     await expect(page.locator(".event-badge-closed")).toBeVisible();
 
-    // CLOSED -> REOPENED
+    // CLOSED -> TRIAGED; reopening clears the previous technician assignment.
     await expect(page.locator(".btn-reopen")).toBeVisible();
     await page.click(".btn-reopen");
     await expect(page.locator(".modal-content h3")).toHaveText("Reopen Closed Ticket");
@@ -147,8 +148,9 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     );
     await page.click(".modal-footer .btn-primary");
 
-    await expect(page.locator(".status-reopened")).toHaveText("REOPENED", { timeout: 10000 });
+    await expect(page.locator(".status-triaged")).toHaveText("TRIAGED", { timeout: 10000 });
     await expect(page.locator(".event-badge-reopened")).toBeVisible();
+    await expect(page.locator(".unassigned-notice")).toContainText("Unassigned");
 
     // Verify all 9 audit timeline events
     const timelineItems = page.locator(".timeline-item");
@@ -168,6 +170,18 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
       await expect(eventActor).toBeVisible();
       await expect(eventActor).not.toBeEmpty();
     }
+
+    // Reopened work returns to triage and must be assigned again by staff.
+    await expect(page.locator(".btn-assign")).toBeVisible();
+    await page.click(".btn-assign");
+    await page.waitForSelector("#technician-select option", { state: "attached" });
+    await page.click(".modal-footer .btn-primary");
+    await expect(page.locator(".status-assigned")).toHaveText("ASSIGNED", { timeout: 10000 });
+    await expect(timelineItems).toHaveCount(10);
+    await expect(page.locator(".btn-progress")).toHaveText("Start Work (In Progress)");
+    await page.click(".btn-progress");
+    await expect(page.locator(".status-in_progress")).toHaveText("IN_PROGRESS", { timeout: 10000 });
+    await expect(timelineItems).toHaveCount(11);
 
     await page.click(".btn-back");
     await expect(page.locator(".tickets-section")).toBeVisible();
@@ -195,7 +209,7 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     await page.click("button[type='submit']");
     await expect(page.locator(".dashboard-container")).toBeVisible();
 
-    await page.click("button:has-text('Test Cross-Tenant Protection')");
+    await page.click("button:has-text('Check missing-resource response')");
 
     await expect(page.locator(".alert-success")).toContainText("Security Check Passed");
     await expect(page.locator(".alert-success")).toContainText(
@@ -207,7 +221,7 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     await page.fill("#password", "Password123!");
     await page.click("button[type='submit']");
 
-    await expect(page.locator(".meta-value:has-text('Apex Property Holdings')")).toBeVisible();
+    await expect(page.locator(".tenant-name")).toContainText("Apex Property Holdings");
     await expect(page.locator(".dashboard-container")).not.toContainText("Acme Facilities");
   });
 });
