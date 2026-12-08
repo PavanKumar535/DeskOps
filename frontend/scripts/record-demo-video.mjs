@@ -20,6 +20,54 @@ const API_URL = (
 ).replace(/\/$/, "");
 
 const DEMO_PASSWORD = "Password123!";
+const VIDEO_VIEWPORT = { width: 1280, height: 720 };
+
+function isValidHttpUrl(value) {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function validateConfig() {
+  const errors = [];
+  const rawBaseUrl = process.env.PLAYWRIGHT_BASE_URL;
+  const rawApiUrl = process.env.DEMO_API_URL;
+
+  if (rawBaseUrl !== undefined && !rawBaseUrl.trim()) {
+    errors.push("PLAYWRIGHT_BASE_URL is set to an empty string. Provide a valid http(s) URL or unset it.");
+  } else if (!isValidHttpUrl(BASE_URL)) {
+    errors.push(`Invalid frontend URL "${BASE_URL}". Set PLAYWRIGHT_BASE_URL to a valid http:// or https:// URL.`);
+  }
+
+  if (rawApiUrl !== undefined && !rawApiUrl.trim()) {
+    errors.push("DEMO_API_URL is set to an empty string. Provide a valid http(s) URL or unset it.");
+  } else if (!isValidHttpUrl(API_URL)) {
+    errors.push(`Invalid backend API URL "${API_URL}". Set DEMO_API_URL to a valid http:// or https:// URL.`);
+  }
+
+  if (!DEMO_PASSWORD || !DEMO_PASSWORD.trim()) {
+    errors.push("DEMO_PASSWORD must be a non-empty string.");
+  }
+
+  if (!demoOutputDir || !tempVideoDir || demoOutputDir === tempVideoDir) {
+    errors.push("Demo output and temporary video directories must be distinct, non-empty paths.");
+  }
+
+  if (VIDEO_VIEWPORT.width < 640 || VIDEO_VIEWPORT.height < 480) {
+    errors.push(`Video viewport ${VIDEO_VIEWPORT.width}x${VIDEO_VIEWPORT.height} is too small (minimum 640x480).`);
+  }
+
+  if (errors.length > 0) {
+    console.error("Demo recording aborted due to invalid configuration:");
+    for (const err of errors) {
+      console.error(`  - ${err}`);
+    }
+    process.exit(1);
+  }
+}
 
 async function showBanner(page, stepTitle, subtitle = "") {
   await page.evaluate(
@@ -69,6 +117,8 @@ async function logout(page) {
 }
 
 async function runDemo() {
+  validateConfig();
+
   fs.mkdirSync(demoOutputDir, { recursive: true });
   fs.mkdirSync(tempVideoDir, { recursive: true });
 
@@ -88,10 +138,10 @@ async function runDemo() {
   });
 
   const context = await browser.newContext({
-    viewport: { width: 1280, height: 720 },
+    viewport: VIDEO_VIEWPORT,
     recordVideo: {
       dir: tempVideoDir,
-      size: { width: 1280, height: 720 },
+      size: VIDEO_VIEWPORT,
     },
   });
 
