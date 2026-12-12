@@ -20,6 +20,54 @@ const API_URL = (
 ).replace(/\/$/, "");
 
 const DEMO_PASSWORD = "Password123!";
+const VIDEO_VIEWPORT = { width: 1280, height: 720 };
+
+function isValidHttpUrl(value) {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function validateConfig() {
+  const errors = [];
+  const rawBaseUrl = process.env.PLAYWRIGHT_BASE_URL;
+  const rawApiUrl = process.env.DEMO_API_URL;
+
+  if (rawBaseUrl !== undefined && !rawBaseUrl.trim()) {
+    errors.push("PLAYWRIGHT_BASE_URL is set to an empty string. Provide a valid http(s) URL or unset it.");
+  } else if (!isValidHttpUrl(BASE_URL)) {
+    errors.push(`Invalid frontend URL "${BASE_URL}". Set PLAYWRIGHT_BASE_URL to a valid http:// or https:// URL.`);
+  }
+
+  if (rawApiUrl !== undefined && !rawApiUrl.trim()) {
+    errors.push("DEMO_API_URL is set to an empty string. Provide a valid http(s) URL or unset it.");
+  } else if (!isValidHttpUrl(API_URL)) {
+    errors.push(`Invalid backend API URL "${API_URL}". Set DEMO_API_URL to a valid http:// or https:// URL.`);
+  }
+
+  if (!DEMO_PASSWORD || !DEMO_PASSWORD.trim()) {
+    errors.push("DEMO_PASSWORD must be a non-empty string.");
+  }
+
+  if (!demoOutputDir || !tempVideoDir || demoOutputDir === tempVideoDir) {
+    errors.push("Demo output and temporary video directories must be distinct, non-empty paths.");
+  }
+
+  if (VIDEO_VIEWPORT.width < 640 || VIDEO_VIEWPORT.height < 480) {
+    errors.push(`Video viewport ${VIDEO_VIEWPORT.width}x${VIDEO_VIEWPORT.height} is too small (minimum 640x480).`);
+  }
+
+  if (errors.length > 0) {
+    console.error("Demo recording aborted due to invalid configuration:");
+    for (const err of errors) {
+      console.error(`  - ${err}`);
+    }
+    process.exit(1);
+  }
+}
 
 async function showBanner(page, stepTitle, subtitle = "") {
   await page.evaluate(
@@ -69,6 +117,8 @@ async function logout(page) {
 }
 
 async function runDemo() {
+  validateConfig();
+
   fs.mkdirSync(demoOutputDir, { recursive: true });
   fs.mkdirSync(tempVideoDir, { recursive: true });
 
@@ -88,10 +138,10 @@ async function runDemo() {
   });
 
   const context = await browser.newContext({
-    viewport: { width: 1280, height: 720 },
+    viewport: VIDEO_VIEWPORT,
     recordVideo: {
       dir: tempVideoDir,
-      size: { width: 1280, height: 720 },
+      size: VIDEO_VIEWPORT,
     },
   });
 
@@ -154,26 +204,19 @@ async function runDemo() {
       "Raising primary ticket in Store 1 (Acme Tower)"
     );
 
-    // Create Primary Ticket (Acme Tower)
+    // Create Primary Ticket (Resident is locked to Acme Tower)
     await page.click(".btn-new-ticket");
     await page.locator(".modal-content").waitFor({ state: "visible" });
     await page.fill("#ticket-title", primaryTitle);
     await page.fill("#ticket-description", "Main lobby AC unit leaking water onto floor tiles.");
     await page.selectOption("#ticket-priority", "HIGH");
     await page.selectOption("#ticket-category", "Plumbing");
-    await page.waitForSelector("#ticket-property option:not([value=''])", { state: "attached" });
-    const towerOption = await page
-      .locator("#ticket-property option", { hasText: "Acme Tower" })
-      .getAttribute("value");
-    if (towerOption) {
-      await page.selectOption("#ticket-property", towerOption);
-    }
-    await page.waitForSelector("#ticket-unit option:not([value=''])", { state: "attached" });
+    await page.locator(".resident-unit-lock").waitFor({ state: "visible", timeout: 15000 });
     await page.click(".modal-footer .btn-primary");
-    await page.locator(".ticket-detail-view").waitFor({ state: "visible", timeout: 15000 });
+    await page.locator(".ticket-detail-view").waitFor({ state: "visible", timeout: 30000 });
     await page.waitForTimeout(900);
 
-    // Create Duplicate Ticket (Acme Tower)
+    // Create Duplicate Ticket (Resident is locked to Acme Tower)
     await page.click(".btn-back");
     await page.locator(".tickets-section").waitFor({ state: "visible" });
     await showBanner(
@@ -187,13 +230,9 @@ async function runDemo() {
     await page.fill("#ticket-description", "Duplicate report for lobby AC leak.");
     await page.selectOption("#ticket-priority", "MEDIUM");
     await page.selectOption("#ticket-category", "Plumbing");
-    await page.waitForSelector("#ticket-property option:not([value=''])", { state: "attached" });
-    if (towerOption) {
-      await page.selectOption("#ticket-property", towerOption);
-    }
-    await page.waitForSelector("#ticket-unit option:not([value=''])", { state: "attached" });
+    await page.locator(".resident-unit-lock").waitFor({ state: "visible", timeout: 15000 });
     await page.click(".modal-footer .btn-primary");
-    await page.locator(".ticket-detail-view").waitFor({ state: "visible", timeout: 15000 });
+    await page.locator(".ticket-detail-view").waitFor({ state: "visible", timeout: 30000 });
 
     const dupTagText = await page.locator(".ticket-id-tag").innerText();
     const duplicateShortId = dupTagText.replace("TICKET #", "").trim();
@@ -297,7 +336,7 @@ async function runDemo() {
     await page.click(".btn-reopen");
     await page.fill("#reopen-reason", "Reopening to inspect overnight condensation.");
     await page.click(".modal-footer .btn-primary");
-    await page.locator(".status-reopened").waitFor({ state: "visible", timeout: 10000 });
+    await page.locator(".status-triaged").waitFor({ state: "visible", timeout: 10000 });
 
     // ---------------------------------------------------------
     // 5. CR-1 Duplicate Ticket Merge
@@ -368,13 +407,13 @@ async function runDemo() {
       "9/9 · Multi-Tenant Isolation (NFR-01)",
       "Running Cross-Tenant Protection check & switching to Apex Property Holdings"
     );
-    await page.click("button:has-text('Test Cross-Tenant Protection')");
+    await page.click("button:has-text('Check missing-resource response')");
     await page.locator(".alert-success", { hasText: "Security Check Passed" }).waitFor({ state: "visible", timeout: 10000 });
     await page.waitForTimeout(900);
 
     await logout(page);
     await loginAs(page, "admin@apex.com");
-    await page.locator(".meta-value", { hasText: "Apex Property Holdings" }).waitFor({ state: "visible" });
+    await page.locator(".tenant-name", { hasText: "Apex Property Holdings" }).waitFor({ state: "visible" });
     await showBanner(
       page,
       "Demo Complete · All Checks Passed",
