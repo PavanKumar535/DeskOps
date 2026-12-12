@@ -669,6 +669,13 @@ export async function reopenTicket(
       throw createServiceError("Ticket not found", 404);
     }
 
+    if (ticket.mergedIntoId) {
+      throw createServiceError(
+        "Merged duplicate tickets cannot be reopened.",
+        400
+      );
+    }
+
     if (ticket.status !== TicketStatus.CLOSED) {
       throw createServiceError(
         `Cannot reopen ticket in status ${ticket.status}. Must be CLOSED.`,
@@ -988,6 +995,7 @@ export async function mergeTickets(
       data: {
         status: TicketStatus.CLOSED,
         closedAt: now,
+        reopenUntil: null,
         mergedIntoId: originalTicketId,
       },
     });

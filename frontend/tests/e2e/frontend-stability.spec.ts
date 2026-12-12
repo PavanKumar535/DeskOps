@@ -374,6 +374,70 @@ test.describe("Phase 1 Frontend Stability & Regression Verification", () => {
     await expect(page.locator(".tickets-section .btn-refresh")).toHaveText("Refresh");
   });
 
+  test("A silent Socket.IO detail sync completes initial TicketDetail loading state", async ({ page }) => {
+    await mockHealthRoutes(page);
+    const socketMock = await setupEngineIoMock(page);
+    const ticket = makeTicket();
+    let detailCalls = 0;
+
+    await page.addInitScript(() => {
+      localStorage.setItem("deskops_token", "detail-race-token");
+    });
+
+    await page.route("**/api/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/api/v1/auth/me") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "success", data: { user: USERS.ORG_ADMIN } }),
+        });
+      }
+      if (path === "/api/v1/tickets") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "success", data: { tickets: [ticket] } }),
+        });
+      }
+      if (path === `/api/v1/tickets/${ticket.id}`) {
+        detailCalls += 1;
+        if (detailCalls === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "success", data: { ticket } }),
+        });
+      }
+      if (path === `/api/v1/tickets/${ticket.id}/events`) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "success", data: { events: ticket.events } }),
+        });
+      }
+      if (path === `/api/v1/tickets/${ticket.id}/comments`) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ status: "success", data: { comments: [] } }),
+        });
+      }
+      return route.fulfill({ status: 404, body: "{}" });
+    });
+
+    await page.goto("/");
+    await expect(page.locator(".tickets-table tbody tr").first()).toBeVisible();
+    await page.locator(".tickets-table tbody tr").first().click();
+    await page.waitForTimeout(100);
+    await socketMock.pushTicketChanged(ticket.id);
+    await expect(page.locator(".ticket-detail-view")).toBeVisible({ timeout: 5000 });
+    await page.waitForTimeout(1200);
+    await expect(page.locator(".ticket-detail-view")).toBeVisible();
+  });
+
   test("1. Legacy REOPENED tickets must be triaged and unassigned before work", async ({
     page,
   }) => {

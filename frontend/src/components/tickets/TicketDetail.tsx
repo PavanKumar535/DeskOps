@@ -119,7 +119,9 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
       setTicket(ticketRes.data.ticket);
       setEvents(eventsRes.data.events);
       setComments(commentsRes.data.comments);
+      setError(null);
       setCommentsError(null);
+      setLoading(false);
     } catch {
       // Preserve current view state on transient background refresh failures.
     }
