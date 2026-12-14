@@ -137,7 +137,7 @@ Validation	Zod
 Cache and background jobs	Redis and BullMQ
 Real-time updates	Socket.io
 File storage	Cloudflare R2 or AWS S3
-Containerisation	Docker and Docker Compose 
+Containerisation	Docker and Docker Compose
 CI/CD	GitHub Actions
 Deployment	Render
 Any proposed change to the specified technology stack must receive written mentor approval and be documented.
@@ -151,3 +151,186 @@ The following points need to be discussed before implementation:
 This is the initial technical design draft prepared using the DeskOps Phase 1 requirements and the supplied development guides.
 
 The FR-1.08 client-specific permission rules have been documented and implemented. Any further changes will be incorporated following team and mentor review.
+
+
+
+# 4. Phase 2 Requirements — SLA Engine and Routing
+
+**Source:** DeskOps Phase 2: SLA Engine and Routing — Project Requirements Document
+**Document ID:** LV-WD-DESKOPS-P2
+**Version:** 1.0
+**Issue date:** 12 November 2026
+**Phase period:** 7 December 2026 – 7 January 2027
+**Target release:** v2.0.0
+
+This section extends the existing Phase 1 technical design. It records the mandatory Phase 2 functional requirements, non-functional requirements and acceptance criteria. Phase 2 adds service-level management and automatic ticket routing to the team's v1.0.0 application.
+
+## 4.1 Functional Requirements (FR-2.01 to FR-2.08)
+
+All eight functional requirements are mandatory for release acceptance.
+
+| ID | Requirement | Requirement Summary | Primary Module / Owner |
+|---|---|---|---|
+| FR-2.01 | SLA Policies | Configure first-response and resolution targets by property, category and priority. Measure targets in business hours and account for a holiday calendar. | SLA Engine — Engineer C |
+| FR-2.02 | SLA Clock | Pause the SLA clock while a ticket is On Hold and resume it when the ticket leaves that state. | SLA Engine — Engineer C; Ticket integration — Engineer B |
+| FR-2.03 | Breach Handling | Raise a warning at 75% of the target and an escalation at 100%. Use delayed jobs and reschedule them whenever the ticket changes. | Automation — Engineer C; Notifications — Engineer D |
+| FR-2.04 | Routing Rules | Let administrators build routing rules, such as Plumbing + Tower B → Team X, high priority. Store rules as JSON and evaluate them in order. | Routing — Engineer C |
+| FR-2.05 | Rule Testing | Provide a dry-run tester showing which rule a sample ticket would match. | Routing — Engineer C; UI support — Engineer D |
+| FR-2.06 | Assignment Strategies | Within a team, assign tickets round-robin or to the least-loaded technician. | Tickets — Engineer B; Routing — Engineer C |
+| FR-2.07 | Satisfaction Survey | Send a survey on resolution with a one-click rating link protected by a signed, single-use token. | Notifications — Engineer D |
+| FR-2.08 | Client-Specific Rule | Implement the additional rule assigned to the team's own client in this Phase and cover it with at least one automated test. | Owner to be confirmed from LogicVeda Team Workspace |
+
+### Implementation Notes
+
+1. SLA calculations must use business hours and the configured holiday calendar, not simple elapsed wall-clock time.
+2. Ticket state changes must trigger the correct pause, resume, reschedule or cancellation behaviour for related SLA jobs.
+3. Delayed jobs must re-check the current ticket state before acting, preventing obsolete jobs from sending false warnings or escalations.
+4. Routing rules must be evaluated in stored order.
+5. A dry-run must report the matching rule without changing or assigning the sample ticket.
+6. Assignment strategies must operate within the eligible team and technician scope.
+7. Survey rating links must use signed, single-use tokens.
+8. FR-2.08 must be finalised after checking the team's assigned client rule in the LogicVeda Team Workspace.
+
+## 4.2 Non-Functional Requirements (NFR-01 to NFR-11)
+
+The brief states that a release missing any NFR is not accepted, regardless of the number of features delivered.
+
+| ID | Area | Requirement | Verification Evidence |
+|---|---|---|---|
+| NFR-01 | Tenancy | Every table carries `organisationId`; every query is scoped by middleware, not manual filtering. | Automated test: Organisation A user requests Organisation B's record by ID and receives `404`. |
+| NFR-02 | Access Control | Maintain the role-by-action permission matrix in code and in the design document. | Every protected route has a permitted-role test and a denied-role test. |
+| NFR-03 | Data Integrity | Concurrent writes must not corrupt data; use transactions, unique constraints and row locks. | Automated test fires 20 parallel requests at the critical write. |
+| NFR-04 | API Standard | Use versioned `/api/v1` routes, Zod validation, uniform errors, cursor pagination and idempotency keys on create endpoints. | OpenAPI specification published at `/docs`. |
+| NFR-05 | Performance | p95 below 300 ms for list/detail APIs at 50 virtual users; Lighthouse score 90+ on key pages. | k6 and Lighthouse reports in release notes. |
+| NFR-06 | Reliability | Jobs retry with backoff; failed jobs enter a dead-letter queue with an admin view; provide `/health` and `/ready`. | Stop a worker mid-job during the demo and verify recovery. |
+| NFR-07 | Security | Hash passwords with Argon2 or bcrypt; rotate refresh tokens; configure Helmet and CORS allow-list; validate file type/size; keep secrets out of Git. | OWASP ZAP baseline scan has no high-severity finding. |
+| NFR-08 | Observability | Structured JSON logs with request ID; Sentry on frontend and backend. | Reviewer triggers an error and locates it in Sentry. |
+| NFR-09 | Audit | Record who changed what and when for every business-critical record. | Audit view in admin interface. |
+| NFR-10 | Testing | 70% service coverage; Playwright covers the main user journey; all tests run in CI. | CI passes on the release tag. |
+| NFR-11 | Documentation | Maintain technical design, ADRs, OpenAPI, runbook and release notes. | Reviewed at release review. |
+
+## 4.3 Team Module Ownership and Platform Responsibilities
+
+The following is the ownership table from Section 8 of the Phase 2 brief.
+
+| Role | Product Module Owned | Platform Responsibility |
+|---|---|---|
+| Engineer A | Identity: authentication, organisations (tenants), invitations, roles and permissions | Security: OWASP checklist, rate limits, secret scanning and ZAP scan report |
+| Engineer B | Tickets and the request portal | Data: schema, migrations, indexes, seed data and query performance |
+| Engineer C | Phase 1 email-to-ticket, attachments and real-time updates; from Phase 2 onward, SLA engine, routing and automation | Asynchronous work: BullMQ workers, retries, dead-letter handling and webhooks |
+| Engineer D | Analytics, notifications and settings | Delivery: Docker, CI/CD, staging and production, Sentry, logs and k6 load test |
+
+### Design Implications
+
+- Engineer B's ticket module must expose reliable ticket events and state changes for SLA clock handling, routing and satisfaction surveys.
+- Engineer C's SLA and routing services depend on accurate ticket, property, category, priority and assignment data.
+- Engineer D's notification work consumes events such as SLA warnings, escalations and ticket resolution.
+- Engineer A's identity and tenant controls apply to every module and every organisation-scoped operation.
+- These assignments do not remove cross-module integration and review responsibilities.
+
+## 4.4 Acceptance Criteria (AC-2.1 to AC-2.5)
+
+The release is accepted only when every criterion below is met, in addition to all functional and non-functional requirements.
+
+| ID | Acceptance Criterion | Required Verification | Main Owners |
+|---|---|---|---|
+| AC-2.1 | SLA calculation is correct across non-working time. | Automated fake-clock tests pass across a weekend and a holiday. | Engineer C and Engineer B |
+| AC-2.2 | Escalations survive a failure. | Stop a worker mid-job; no escalation is lost. | Engineer C and Engineer D |
+| AC-2.3 | Performance and security evidence is provided. | Attach k6 and ZAP reports to release notes. | Engineer D and Engineer A |
+| AC-2.4 | Change request CR-2 is live. | Demonstrate on production and include impact estimate in release notes. | Relevant module owners; Engineer D coordinates delivery |
+| AC-2.5 | Client-specific requirement is extended to this Phase. | Automatic checks on LogicVeda and demonstration at review. | Owner to be confirmed after exact client rule is verified |
+
+## 4.5 Phase 2 Change Request (CR-2)
+
+**Requirement:** Urgent tickets raised between 22:00 and 07:00 must page the on-call technician. Non-urgent tickets wait for business hours.
+
+The team must prepare a short impact estimate.
+
+### What Changes
+
+Ticket intake and priority handling identify urgent tickets raised in the specified night window and trigger the on-call paging path. Non-urgent tickets are deferred until business hours.
+
+### Effort
+
+Estimate changes to ticket intake, routing, on-call configuration, notifications, tests and deployment after reviewing the current implementation.
+
+### Risks
+
+- Incorrect time-window handling.
+- Timezone assumptions.
+- Duplicate pages.
+- Missing on-call configuration.
+- Non-urgent tickets being processed outside business hours.
+
+### Required Evidence
+
+Production demonstration and the impact estimate/outcome recorded in release notes.
+
+The brief does not specify a paging provider or detailed on-call roster/configuration format. These must be agreed by the team and mentor.
+
+## 4.6 Phase 2 Milestones
+
+| Milestone | Deliverable | Due Date |
+|---|---|---|
+| M2.1 | Technical design approved, including SLA model, job list and rule format | 9 December 2026 |
+| M2.2 | Foundations live on staging: business-hours calendar, delayed jobs and fake clock for tests | 11 December 2026 |
+| M2.3 | Core flows complete on staging | 20 December 2026 |
+| M2.4 | Client issues change request CR-2 | 21 December 2026 |
+| M2.5 | Submission window opens on LogicVeda | 2 January 2027 |
+| M2.6 | Production release v2.0.0 tagged and submitted | 7 January 2027, 11:59 pm IST |
+| M2.7 | Release review: live demonstration and individual questions | Scheduled by mentor after submission |
+
+## 4.7 Technology Standard and Engineering Constraints
+
+A deviation from the Phase 2 technology standard requires the mentor's written approval and an ADR.
+
+| Layer | Required Standard |
+|---|---|
+| Frontend | React 18 + TypeScript (Vite), TanStack Query, React Hook Form + Zod, Tailwind CSS, Playwright |
+| Backend | Node.js 22 + TypeScript, Express or NestJS in layers (routes, services, repositories), Zod validation, OpenAPI via Swagger |
+| Data | PostgreSQL (Neon or Supabase free tier) with Prisma migrations; Redis (Upstash) for cache, rate limits and queues |
+| Jobs and Real Time | BullMQ workers; Socket.io |
+| File Storage | S3-compatible storage (Cloudflare R2 or AWS S3) with presigned uploads |
+| Delivery | Docker and docker-compose; GitHub Actions; Render (staging and production) |
+| Quality and Operations | Vitest + Supertest, Playwright, k6, OWASP ZAP baseline scan, pino structured logs, Sentry |
+
+### Engineering Rules
+
+1. `main` is protected. Changes arrive through pull requests, CI must pass, and one teammate must approve using the PR template.
+2. Use conventional commits, semantic versioning and a `CHANGELOG.md` for each release.
+3. Make schema changes only through Prisma migrations.
+4. Do not commit secrets. Commit `.env.example`; run secret scanning in CI.
+5. Record significant architectural decisions as one-page ADRs under `/docs/adr`.
+6. Never use production data in development; seed scripts generate labelled sample data.
+
+## 4.8 Phase 2 Release Deliverables
+
+| ID | Deliverable |
+|---|---|
+| D-2.1 | Git tag `v2.0.0` on `main` with passing CI; mentor has repository access |
+| D-2.2 | Staging and production URLs with one test login per role using labelled sample data |
+| D-2.3 | Technical design document and ADRs updated for this release |
+| D-2.4 | OpenAPI documentation live at `/docs`; Postman or Bruno collection in repository |
+| D-2.5 | Test report: coverage summary, Playwright run, tenant-isolation and concurrency tests |
+| D-2.6 | k6 load-test summary and ZAP scan report |
+| D-2.7 | Release notes: delivered stories, CR-2 impact estimate and outcome, known issues |
+| D-2.8 | Runbook: deploy, roll back, rotate a secret and replay a dead-letter job |
+| D-2.9 | Individual contribution statement for each intern: module, platform responsibility and PR links |
+
+## 4.9 Risks and Mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Business-hours arithmetic is wrong at edge cases. | Write fake-clock tests first, including weekends, holidays and On Hold periods. |
+| Delayed jobs fire for tickets that have since changed. | Reschedule or cancel jobs on every ticket update; each job checks current state before acting. |
+| Defects are carried over from v1.0.0. | List known issues from the Phase 1 review and fix them in the first week. |
+
+## 4.10 Open Points Requiring Confirmation
+
+1. Confirm the exact client-specific rule assigned to this team in the LogicVeda Team Workspace before finalising FR-2.08 and AC-2.5 ownership.
+2. Agree the on-call technician source, paging mechanism and configuration for CR-2; the brief specifies the behaviour but not the provider or roster format.
+3. Confirm business-hours calendars, holiday data and timezone handling for each property.
+4. Confirm the final routing-rule JSON schema and supported conditions/actions with the mentor.
+5. Confirm operational thresholds and dashboards for delayed-job failures, dead-letter queues and SLA escalations.
+
+**Source Boundary:** Requirement IDs, mandatory behaviours, verification methods, milestones, role definitions and technology standards are taken from the Phase 2 requirements brief. Primary/supporting module mappings are design-level ownership interpretations based on the role table in Section 8. Items marked for confirmation are not specified in sufficient detail by the brief.
