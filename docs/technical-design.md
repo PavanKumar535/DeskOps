@@ -334,3 +334,163 @@ A deviation from the Phase 2 technology standard requires the mentor's written a
 5. Confirm operational thresholds and dashboards for delayed-job failures, dead-letter queues and SLA escalations.
 
 **Source Boundary:** Requirement IDs, mandatory behaviours, verification methods, milestones, role definitions and technology standards are taken from the Phase 2 requirements brief. Primary/supporting module mappings are design-level ownership interpretations based on the role table in Section 8. Items marked for confirmation are not specified in sufficient detail by the brief.
+
+
+## 5. Phase 2 Design — SLA Model, Jobs and Routing Rules
+
+**Status:** Draft — Pending mentor review and approval
+**Phase:** DeskOps Phase 2 — SLA Engine and Routing
+**Target release:** v2.0.0
+
+### 5.1 SLA Model
+
+The SLA Engine will maintain separate first-response and resolution targets for each ticket. Targets will be configurable according to organisation, property, category and priority.
+
+**Business-hours calculation**
+
+1. SLA time is counted only during the business hours configured for the ticket's property and its applicable timezone. Time outside the configured working days and working-hour windows is excluded.
+2. Dates in the property's configured holiday calendar are treated as non-working days and do not contribute to elapsed SLA time.
+3. When a ticket enters the `On Hold` state, its SLA clock pauses and the remaining business time is preserved. The clock resumes when the ticket leaves `On Hold`.
+
+**SLA policy data model**
+
+| Field | Description |
+|---|---|
+| id | Unique SLA policy identifier |
+| organisationId | Organisation owning the policy |
+| propertyId | Property to which the policy applies |
+| category | Ticket category |
+| priority | Ticket priority |
+| firstResponseTargetMinutes | First-response target in business minutes |
+| resolutionTargetMinutes | Resolution target in business minutes |
+| businessCalendarId | Reference to the applicable business-hours calendar |
+| warningThreshold | 75% of the applicable target |
+| escalationThreshold | 100% of the applicable target |
+| isActive | Whether the policy is active |
+
+**Business-hours calendar**
+
+The calendar stores the property's timezone, working days, daily start and end times, and holiday dates. The SLA calculation service uses this calendar to calculate the next eligible business-time deadline.
+
+**SLA clock state**
+
+Each ticket's SLA tracking record will maintain:
+
+- `startedAt`: when the SLA measurement begins.
+- `targetDueAt`: calculated deadline using business hours.
+- `elapsedBusinessMinutes`: business time consumed.
+- `remainingBusinessMinutes`: business time remaining.
+- `pausedAt`: time when the ticket entered On Hold.
+- `resumedAt`: time when the ticket left On Hold.
+- `warningSentAt`: whether the 75% warning has been sent.
+- `escalatedAt`: whether the 100% escalation has been performed.
+- `status`: Running, Paused, Met or Breached.
+
+First-response tracking stops when the first qualifying staff response is recorded. Resolution tracking stops when the ticket is resolved.
+
+### 5.2 SLA Delayed Job List
+
+BullMQ with Redis will manage delayed SLA jobs. Jobs will be scheduled or rescheduled whenever relevant ticket information or SLA state changes.
+
+| Job name | Trigger time | Checks before acting |
+|---|---|---|
+| `sla.first-response.warning` | When 75% of the first-response target is consumed | Ticket exists, organisation matches, SLA is active, ticket is not On Hold, and no previous warning exists. |
+| `sla.first-response.escalation` | When 100% of the first-response target is consumed | Ticket is still awaiting first response, SLA is active, deadline is reached, and escalation has not already occurred. |
+| `sla.resolution.warning` | When 75% of the resolution target is consumed | Ticket is not resolved or closed, SLA is active, ticket is not On Hold, and no previous warning exists. |
+| `sla.resolution.escalation` | When 100% of the resolution target is consumed | Ticket remains unresolved, SLA is active, deadline is reached, and escalation has not already occurred. |
+| `sla.reschedule` | On ticket priority, category, property or relevant SLA policy changes | Recalculate the deadline using the latest ticket data and business calendar; replace obsolete delayed jobs. |
+| `sla.pause` | When ticket status changes to On Hold | Record pause time and remaining business minutes; prevent warning and escalation jobs from acting. |
+| `sla.resume` | When ticket leaves On Hold | Restore the remaining business time, calculate a new deadline and schedule the required delayed jobs. |
+| `sla.cancel` | When the applicable SLA is completed or no longer applicable | Verify the current ticket state and cancel obsolete delayed jobs. |
+
+**Job execution safeguards**
+
+- Every job must re-fetch the latest ticket and SLA state before performing an action.
+- Jobs must be organisation-scoped and idempotent to prevent duplicate warnings or escalations.
+- If a ticket changes, outdated jobs must be cancelled or replaced with jobs based on the updated deadline.
+- A worker retry must not create duplicate notifications or escalations.
+- Job failures must use retry/backoff handling and a dead-letter queue for jobs that exhaust retries.
+
+### 5.3 Routing Rule JSON Format
+
+Routing rules will be stored as JSON and evaluated in their configured order. The first matching rule will determine the routing action. Administrators will be able to test rules using a dry-run without changing the sample ticket.
+
+**Example routing rule**
+
+The following example routes high-priority Plumbing tickets from Tower B to the configured maintenance team.
+
+```json
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "route-plumbing-tower-b",
+      "name": "High Priority Plumbing - Tower B",
+      "enabled": true,
+      "priority": 1,
+      "conditions": {
+        "all": [
+          {
+            "field": "category",
+            "operator": "equals",
+            "value": "Plumbing"
+          },
+          {
+            "field": "propertyName",
+            "operator": "equals",
+            "value": "Tower B"
+          },
+          {
+            "field": "priority",
+            "operator": "equals",
+            "value": "HIGH"
+          }
+        ]
+      },
+      "actions": {
+        "assignToTeamId": "<TEAM_ID>",
+        "assignmentStrategy": "LEAST_LOADED",
+        "priority": "HIGH"
+      },
+      "stopProcessing": true
+    }
+  ]
+}
+```
+
+**Routing evaluation behaviour**
+
+1. Load enabled rules for the ticket's organisation in configured priority order.
+2. Evaluate all conditions in a rule using the current ticket data.
+3. Execute the actions of the first matching rule.
+4. Stop evaluating further rules when `stopProcessing` is true.
+5. If no rule matches, use the configured default assignment process.
+6. Validate team eligibility and organisation ownership before assignment.
+
+**Dry-run behaviour**
+
+The routing tester will accept a sample ticket and return the matched rule ID, rule name, conditions evaluated and proposed assignment. It will not update the ticket or assign a technician.
+
+### 5.4 Module Ownership
+
+| Component | Responsible module | Owner |
+|---|---|---|
+| SLA policy and business-hours calendar | SLA Engine | Engineer C |
+| SLA clock and delayed job processing | SLA Engine / Automation | Engineer C |
+| Ticket state integration for pause and resume | Tickets and Request Portal | Engineer B |
+| Routing rules and rule evaluation | Routing | Engineer C |
+| Routing configuration interface | Settings | Engineer D |
+| Technician assignment integration | Tickets and Request Portal | Engineer B |
+| Escalation and warning notifications | Notifications | Engineer D |
+
+### 5.5 Mentor Review and Open Decisions
+
+The following decisions require mentor confirmation before implementation:
+
+- Default business days, working hours and timezone for each property.
+- Actual first-response and resolution target durations for each priority/category combination.
+- Escalation recipient and notification channel.
+- Default routing behaviour when no rule matches.
+- Whether the proposed JSON structure and assignment strategy meet the team's requirements.
+
+**Approval status:** Pending mentor review. Record the mentor's feedback and any approved changes here before implementation.
