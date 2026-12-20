@@ -24,6 +24,7 @@ import {
   assignTicketSchema,
   resolveTicketSchema,
   reopenTicketSchema,
+  updateTicketSlaSchema,
 } from "../schemas/ticket.schema";
 
 const router = Router();
@@ -143,6 +144,12 @@ router.patch(
   "/tickets/:id/status",
   validateBody(updateTicketStatusSchema),
   ticketController.updateTicketStatusController
+);
+
+router.patch(
+  "/tickets/:id/sla",
+  validateBody(updateTicketSlaSchema),
+  ticketController.updateTicketSlaController
 );
 
 router.post(

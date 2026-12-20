@@ -49,9 +49,16 @@ export const reopenTicketSchema = z.object({
   reason: z.string().trim().optional(),
 }).default({});
 
+export const updateTicketSlaSchema = z.object({
+  slaDeadline: z.string().datetime({
+    message: "slaDeadline must be a valid ISO-8601 datetime string",
+  }),
+});
+
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
 export type UpdateTicketStatusInput = z.infer<typeof updateTicketStatusSchema>;
 export type TriageTicketInput = z.infer<typeof triageTicketSchema>;
 export type AssignTicketInput = z.infer<typeof assignTicketSchema>;
 export type ResolveTicketInput = z.infer<typeof resolveTicketSchema>;
 export type ReopenTicketInput = z.infer<typeof reopenTicketSchema>;
+export type UpdateTicketSlaInput = z.infer<typeof updateTicketSlaSchema>;

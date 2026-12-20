@@ -2,6 +2,7 @@
 import { Request, Response } from "express";
 import { timingSafeEqual } from "crypto";
 import prisma from "../lib/prisma";
+import { calculateSlaDeadline, syncTicketSlaJobs } from "../services/sla.service";
 import {
   UserRole,
   TicketStatus,
@@ -143,7 +144,7 @@ export async function inboundEmailController(
         });
 
         return {
-          type: "reply",
+          type: "reply" as const,
           ticketId: ticket.id,
           commentId: comment.id,
         };
@@ -165,6 +166,9 @@ export async function inboundEmailController(
         throw new Error("UNIT_NOT_FOUND");
       }
 
+      const now = new Date();
+      const slaDeadline = calculateSlaDeadline(now, TicketPriority.MEDIUM);
+
       const ticket = await tx.ticket.create({
         data: {
           organisationId,
@@ -176,6 +180,9 @@ export async function inboundEmailController(
           propertyId: unit.propertyId,
           unitId: unit.id,
           createdById: resident.id,
+          slaStartedAt: now,
+          slaDeadline,
+          slaVersion: 1,
         },
       });
 
@@ -196,15 +203,25 @@ export async function inboundEmailController(
       });
 
       return {
-        type: "new_ticket",
+        type: "new_ticket" as const,
         ticketId: ticket.id,
+        ticket,
       };
     });
+
+    if (result.type === "new_ticket") {
+      await syncTicketSlaJobs(result.ticket);
+    }
+
+    const responseData =
+      result.type === "new_ticket"
+        ? { type: result.type, ticketId: result.ticketId }
+        : result;
 
     return res.status(200).json({
       success: true,
       message: "Inbound email processed successfully",
-      data: result,
+      data: responseData,
     });
   } catch (error: any) {
     // Duplicate provider message ID: treat it as already processed.
