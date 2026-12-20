@@ -186,6 +186,16 @@
         }
       }
     },
+    "/health/worker": {
+      "get": {
+        "summary": "Redis and BullMQ Worker Health Check",
+        "description": "Reports Redis connectivity, worker mode status, and SLA BullMQ worker status.",
+        "responses": {
+          "200": { "description": "Worker infrastructure healthy or Redis optional in current mode" },
+          "503": { "description": "Redis configured/enabled but unreachable" }
+        }
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "summary": "User Login",
