@@ -1,7 +1,7 @@
 import prisma from "../lib/prisma";
 import { hashPassword } from "../utils/password";
 import { UserRole, TicketStatus, TicketPriority } from "../generated/prisma/enums";
-import { calculateSlaDeadline } from "../services/sla.service";
+import { calculateSlaDeadline } from "../services/sla-duration";
 
 export async function seedDatabase() {
   console.log("Starting DeskOps database seed...");
