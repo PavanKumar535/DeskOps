@@ -10,6 +10,14 @@ interface LoginProps {
 
 type AuthView = "signin" | "signup";
 
+const TEST_ACCOUNTS = [
+  { role: "ORG_ADMIN", label: "Org Admin", email: "admin@acme.com", org: "Acme" },
+  { role: "STAFF", label: "Staff (Manager)", email: "manager@acme.com", org: "Acme" },
+  { role: "TECHNICIAN", label: "Technician", email: "tech@acme.com", org: "Acme" },
+  { role: "RESIDENT", label: "Resident", email: "resident@acme.com", org: "Acme" },
+  { role: "ORG_ADMIN", label: "Org B Admin", email: "admin@apex.com", org: "Apex" },
+] as const;
+
 function invitationTokenFromLocation() {
   const queryToken = new URLSearchParams(window.location.search).get("invitationToken");
   const fragment = window.location.hash;
@@ -34,7 +42,8 @@ export const Login: React.FC<LoginProps> = ({ health, onLoginSuccess }) => {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const isDev = import.meta.env.DEV;
+  const showTestLogins =
+    import.meta.env.DEV || import.meta.env.VITE_ENABLE_TEST_LOGINS === "true";
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -308,18 +317,25 @@ export const Login: React.FC<LoginProps> = ({ health, onLoginSuccess }) => {
             </button>
           </form>
 
-          {isDev && view === "signin" && (
+          {showTestLogins && view === "signin" && (
             <details className="demo-accounts-box">
-              <summary className="demo-title">Development quick-fill</summary>
+              <summary className="demo-title">Test logins by role</summary>
               <div className="demo-buttons">
-                <button type="button" className="btn-demo" onClick={() => handleQuickFill("admin@acme.com")}>
-                  <strong>Org A Admin:</strong> admin@acme.com (Acme)
-                </button>
-                <button type="button" className="btn-demo" onClick={() => handleQuickFill("admin@apex.com")}>
-                  <strong>Org B Admin:</strong> admin@apex.com (Apex)
-                </button>
+                {TEST_ACCOUNTS.map((account) => (
+                  <button
+                    key={account.email}
+                    type="button"
+                    className="btn-demo"
+                    data-testid={`test-login-${account.email}`}
+                    onClick={() => handleQuickFill(account.email)}
+                  >
+                    <strong>{account.label}:</strong> {account.email} ({account.org})
+                  </button>
+                ))}
               </div>
-              <small className="demo-hint">Dev test password: <code>Password123!</code></small>
+              <small className="demo-hint">
+                Seeded test password: <code>Password123!</code>
+              </small>
             </details>
           )}
 

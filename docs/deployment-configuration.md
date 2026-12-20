@@ -54,7 +54,9 @@ Verify worker and Redis readiness via `GET /health/worker` (in addition to `/hea
 
 ## Staging Test Logins (All 4 Roles)
 
-Sample accounts for **Acme Facilities Management** and **Apex Property Holdings** can be provisioned in a staging database by running the idempotent seed script once from the backend environment (`npm run seed` in `backend/`), or created per organisation via `ORG_ADMIN` invitations (`POST /api/v1/auth/invitations` -> `POST /api/v1/auth/register`).
+Sample accounts for **Acme Facilities Management** and **Apex Property Holdings** are provisioned idempotently in staging when `SEED_STAGING_DATA=true` is set (configured on `deskops-backend-staging` in `render.yaml` via `npm run seed:staging`), or manually via `npm run seed` in `backend/`. Non-staging deployments leave `SEED_STAGING_DATA` unset so demo accounts are never auto-seeded. Additional accounts can also be created per organisation via `ORG_ADMIN` invitations (`POST /api/v1/auth/invitations` -> `POST /api/v1/auth/register`).
+
+When `VITE_ENABLE_TEST_LOGINS=true` is set on the staging frontend (`render.yaml`), the sign-in card exposes a collapsible **Test logins by role** quick-fill panel for all 4 roles (`ORG_ADMIN`, `STAFF`, `TECHNICIAN`, `RESIDENT`) and the secondary cross-tenant `ORG_ADMIN`. Leave `VITE_ENABLE_TEST_LOGINS` unset/`false` in production builds.
 
 Seeded email identities for **Acme Facilities Management**:
 - `RESIDENT`: `resident@acme.com`

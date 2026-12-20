@@ -948,4 +948,27 @@ test.describe("Phase 1 Frontend Stability & Regression Verification", () => {
     expect(submittedTicket?.unitId).toBe("unit-1");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
+
+  test("Test login quick-fill buttons populate credentials for all 4 roles when enabled", async ({ page }) => {
+    await mockHealthRoutes(page);
+    await page.goto("/");
+
+    const demoBox = page.locator(".demo-accounts-box");
+    await expect(demoBox).toBeVisible();
+    await demoBox.locator("summary").click();
+
+    const expectedLogins = [
+      "admin@acme.com",
+      "manager@acme.com",
+      "tech@acme.com",
+      "resident@acme.com",
+      "admin@apex.com",
+    ];
+
+    for (const email of expectedLogins) {
+      await page.getByTestId(`test-login-${email}`).click();
+      await expect(page.locator("#email")).toHaveValue(email);
+      await expect(page.locator("#password")).toHaveValue("Password123!");
+    }
+  });
 });
