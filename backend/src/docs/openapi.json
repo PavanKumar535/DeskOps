@@ -109,6 +109,13 @@
           }
         }
       },
+      "UpdateTicketSlaRequest": {
+        "type": "object",
+        "required": ["slaDeadline"],
+        "properties": {
+          "slaDeadline": { "type": "string", "format": "date-time", "example": "2026-12-21T18:00:00.000Z" }
+        }
+      },
       "ResolveTicketRequest": {
         "type": "object",
         "properties": {
@@ -176,6 +183,16 @@
         "responses": {
           "200": { "description": "Database connected" },
           "500": { "description": "Database error" }
+        }
+      }
+    },
+    "/health/worker": {
+      "get": {
+        "summary": "Redis and BullMQ Worker Health Check",
+        "description": "Reports Redis connectivity, worker mode status, and SLA BullMQ worker status.",
+        "responses": {
+          "200": { "description": "Worker infrastructure healthy or Redis optional in current mode" },
+          "503": { "description": "Redis configured/enabled but unreachable" }
         }
       }
     },
@@ -450,6 +467,30 @@
         },
         "responses": {
           "200": { "description": "Status updated" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/sla": {
+      "patch": {
+        "summary": "Update Ticket SLA Deadline",
+        "description": "Updates the SLA deadline for an active ticket, increments slaVersion to invalidate older delayed BullMQ jobs, and reschedules 75% warning and 100% escalation jobs.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateTicketSlaRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "SLA deadline updated and jobs rescheduled" },
+          "400": { "description": "Invalid SLA deadline or ineligible ticket state" },
+          "403": { "description": "Insufficient permissions" },
+          "409": { "description": "Concurrent ticket update conflict" }
         }
       }
     },

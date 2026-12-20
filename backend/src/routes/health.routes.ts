@@ -1,5 +1,7 @@
 import { Router } from "express";
 import prisma from "../lib/prisma";
+import { checkRedisHealth, isWorkerModeEnabled } from "../lib/redis";
+import { getSlaWorkerStatus } from "../workers/sla.worker";
 import { sendSuccess, sendError } from "../utils/apiResponse";
 
 const router = Router();
@@ -27,6 +29,35 @@ router.get("/health/db", async (req, res) => {
   } catch (error: any) {
     return sendError(res, "Database connection failed", 500, error.message);
   }
+});
+
+// Redis & BullMQ worker readiness check
+router.get("/health/worker", async (req, res) => {
+  const workerEnabled = isWorkerModeEnabled();
+  const redis = await checkRedisHealth();
+  const slaWorker = getSlaWorkerStatus();
+
+  const payload = {
+    workerModeEnabled: workerEnabled,
+    redis,
+    slaWorker,
+  };
+
+  if (workerEnabled && !redis.connected) {
+    return res.status(503).json({
+      status: "error",
+      message: "Worker Redis connection unavailable",
+      data: payload,
+    });
+  }
+
+  return sendSuccess(
+    res,
+    payload,
+    redis.connected
+      ? "Redis and BullMQ worker infrastructure healthy"
+      : "API running without Redis worker mode"
+  );
 });
 
 export default router;

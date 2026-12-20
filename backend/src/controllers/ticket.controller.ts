@@ -414,3 +414,33 @@ export async function createTicketCommentController(
     next(err);
   }
 }
+
+// 14. Update ticket SLA deadline
+export async function updateTicketSlaController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    if (!req.user || !req.tenantId) {
+      return sendError(res, "Authentication required", 401);
+    }
+
+    const id = getParamId(req);
+    const ticket = await ticketService.updateTicketSlaDeadline(
+      id,
+      req.tenantId,
+      req.user,
+      req.body.slaDeadline,
+    );
+
+    emitTicketChanged(req.tenantId, ticket.id, "sla_updated", "staff");
+
+    return sendSuccess(res, { ticket }, "Ticket SLA deadline updated successfully");
+  } catch (err: any) {
+    if (err.statusCode) {
+      return sendError(res, err.message, err.statusCode);
+    }
+    next(err);
+  }
+}

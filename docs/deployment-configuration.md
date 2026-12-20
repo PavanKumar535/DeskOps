@@ -37,3 +37,33 @@ Apply the additive `20261205120000_user_token_version` migration before
 deploying the backend. It adds a defaulted integer column and does not rewrite
 or delete existing user records. Logout increments that version, invalidating
 previous JWTs for the user across HTTP and Socket.IO.
+
+Apply the additive `20261220120000_ticket_sla_tracking` migration (`npm run db:migrate:deploy` in `render.yaml`) before running the SLA BullMQ delayed-job worker.
+
+## SLA Delayed Jobs & Worker Health
+
+When `REDIS_URL` is configured (automatically wired in `render.yaml` from `deskops-redis-staging` and in `docker-compose.yml` from `redis`), the backend starts both the thumbnail BullMQ worker and the SLA delayed-job worker (`ticket-sla` queue).
+
+Optional priority duration overrides (in minutes):
+- `SLA_URGENT_MINUTES` (default `240`)
+- `SLA_HIGH_MINUTES` (default `480`)
+- `SLA_MEDIUM_MINUTES` (default `1440`)
+- `SLA_LOW_MINUTES` (default `4320`)
+
+Verify worker and Redis readiness via `GET /health/worker` (in addition to `/health`, `/ready`, and `/health/db`).
+
+## Staging Test Logins (All 4 Roles)
+
+Sample accounts for **Acme Facilities Management** and **Apex Property Holdings** can be provisioned in a staging database by running the idempotent seed script once from the backend environment (`npm run seed` in `backend/`), or created per organisation via `ORG_ADMIN` invitations (`POST /api/v1/auth/invitations` -> `POST /api/v1/auth/register`).
+
+Seeded email identities for **Acme Facilities Management**:
+- `RESIDENT`: `resident@acme.com`
+- `STAFF` (Store Manager): `manager@acme.com`
+- `TECHNICIAN`: `tech@acme.com`
+- `ORG_ADMIN`: `admin@acme.com`
+
+Seeded secondary tenant (**Apex Property Holdings**) for cross-tenant verification:
+- `admin@apex.com`, `manager@apex.com`, `tech@apex.com`, `resident@apex.com`
+
+Never commit staging passwords or credentials to Git; distribute staging test credentials securely outside the repository and rotate them after staging verification.
+

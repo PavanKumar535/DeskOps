@@ -197,12 +197,18 @@ model Ticket {
   createdById    String
   assignedToId   String?
   replyToken     String         @default(uuid())
-  mergedIntoId   String?
-  resolvedAt     DateTime?
-  closedAt       DateTime?
-  reopenUntil    DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  mergedIntoId     String?
+  resolvedAt       DateTime?
+  closedAt         DateTime?
+  reopenUntil      DateTime?
+  slaStartedAt     DateTime?
+  slaDeadline      DateTime?
+  slaPausedAt      DateTime?
+  slaWarningSentAt DateTime?
+  slaEscalatedAt   DateTime?
+  slaVersion       Int            @default(0)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
   property     Property @relation(fields: [propertyId, organisationId], references: [id, organisationId])
@@ -222,6 +228,7 @@ model Ticket {
   @@unique([id, organisationId])
   @@unique([replyToken, organisationId])
   @@index([organisationId, status, createdAt])
+  @@index([organisationId, status, slaDeadline])
   @@index([organisationId, assignedToId])
   @@index([organisationId, propertyId])
 }
