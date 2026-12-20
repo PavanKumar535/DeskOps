@@ -1,6 +1,7 @@
 import prisma from "../lib/prisma";
 import { hashPassword } from "../utils/password";
 import { UserRole, TicketStatus, TicketPriority } from "../generated/prisma/enums";
+import { calculateSlaDeadline } from "../services/sla.service";
 
 export async function seedDatabase() {
   console.log("Starting DeskOps database seed...");
@@ -160,6 +161,7 @@ export async function seedDatabase() {
     where: { title: "Leaking faucet in bathroom", organisationId: orgA.id },
   });
   if (!ticketA) {
+    const slaStartedAt = new Date();
     ticketA = await prisma.ticket.create({
       data: {
         title: "Leaking faucet in bathroom",
@@ -171,6 +173,9 @@ export async function seedDatabase() {
         propertyId: propA.id,
         unitId: unitA.id,
         createdById: residentA.id,
+        slaStartedAt,
+        slaDeadline: calculateSlaDeadline(slaStartedAt, TicketPriority.MEDIUM),
+        slaVersion: 1,
       },
     });
     await prisma.ticketEvent.create({
@@ -304,6 +309,7 @@ export async function seedDatabase() {
     where: { title: "HVAC cooling failure", organisationId: orgB.id },
   });
   if (!ticketB) {
+    const slaStartedAt = new Date();
     ticketB = await prisma.ticket.create({
       data: {
         title: "HVAC cooling failure",
@@ -315,6 +321,9 @@ export async function seedDatabase() {
         propertyId: propB.id,
         unitId: unitB.id,
         createdById: residentB.id,
+        slaStartedAt,
+        slaDeadline: calculateSlaDeadline(slaStartedAt, TicketPriority.HIGH),
+        slaVersion: 1,
       },
     });
     await prisma.ticketEvent.create({
