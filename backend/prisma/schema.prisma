@@ -45,6 +45,12 @@ enum AttachmentStatus {
   FAILED
 }
 
+enum AssignmentStrategy {
+  MANUAL
+  ROUND_ROBIN
+  LEAST_LOADED
+}
+
 model Organisation {
   id        String   @id @default(uuid())
   name      String
@@ -66,6 +72,8 @@ model Organisation {
   skills         TechnicianSkill[]
   coverage       TechnicianPropertyCoverage[]
   invitations    UserInvitation[]
+  teams          Team[]
+  teamMembers    TeamMember[]
 }
 
 model User {
@@ -75,6 +83,8 @@ model User {
   password       String
   tokenVersion   Int      @default(0)
   role           UserRole @default(RESIDENT)
+  isActive       Boolean  @default(true)
+  isAvailable    Boolean  @default(true)
   organisationId String
   unitId         String?
   createdAt      DateTime @default(now())
@@ -93,6 +103,7 @@ model User {
   uploadedAttachments Attachment[]
   auditLogs           AuditLog[]
   sentInvitations     UserInvitation[]
+  teamMemberships     TeamMember[]
 
   @@unique([email])
   @@unique([id, organisationId])
@@ -184,6 +195,45 @@ model TechnicianPropertyCoverage {
   @@index([organisationId])
 }
 
+model Team {
+  id                       String             @id @default(uuid())
+  organisationId           String
+  name                     String
+  description              String?
+  isActive                 Boolean            @default(true)
+  defaultStrategy          AssignmentStrategy @default(ROUND_ROBIN)
+  lastAssignedTechnicianId String?
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  members      TeamMember[]
+  tickets      Ticket[]
+
+  @@unique([id, organisationId])
+  @@unique([organisationId, name])
+  @@index([organisationId, isActive])
+}
+
+model TeamMember {
+  id             String   @id @default(uuid())
+  organisationId String
+  teamId         String
+  technicianId   String
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  team         Team         @relation(fields: [teamId, organisationId], references: [id, organisationId])
+  technician   User         @relation(fields: [technicianId, organisationId], references: [id, organisationId])
+
+  @@unique([teamId, technicianId])
+  @@unique([id, organisationId])
+  @@index([organisationId, teamId, isActive])
+  @@index([organisationId, technicianId])
+}
+
 model Ticket {
   id             String         @id @default(uuid())
   organisationId String
@@ -196,6 +246,7 @@ model Ticket {
   unitId         String
   createdById    String
   assignedToId   String?
+  teamId         String?
   replyToken     String         @default(uuid())
   mergedIntoId     String?
   resolvedAt       DateTime?
@@ -215,6 +266,7 @@ model Ticket {
   unit         Unit @relation(fields: [unitId, organisationId], references: [id, organisationId])
   creator      User @relation("TicketCreator", fields: [createdById, organisationId], references: [id, organisationId])
   assignedTo   User? @relation("AssignedTechnician", fields: [assignedToId, organisationId], references: [id, organisationId])
+  team         Team? @relation(fields: [teamId, organisationId], references: [id, organisationId])
 
   events      TicketEvent[]
   comments    Comment[]
@@ -230,6 +282,7 @@ model Ticket {
   @@index([organisationId, status, createdAt])
   @@index([organisationId, status, slaDeadline])
   @@index([organisationId, assignedToId])
+  @@index([organisationId, teamId])
   @@index([organisationId, propertyId])
 }
 

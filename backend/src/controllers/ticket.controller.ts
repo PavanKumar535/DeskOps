@@ -124,12 +124,13 @@ export async function assignTicketController(
     }
 
     const id = getParamId(req);
-    const { technicianId } = req.body;
+    const strategy =
+      req.body.strategy ?? (req.body.technicianId ? "MANUAL" : undefined);
 
     const ticket = await ticketService.assignTicket(
       id,
       req.tenantId,
-      technicianId,
+      req.body,
       req.user,
     );
 
@@ -139,7 +140,18 @@ export async function assignTicketController(
 
     emitTicketChanged(req.tenantId, ticket.id, "assigned");
 
-    return sendSuccess(res, { ticket }, "Ticket assigned successfully");
+    return sendSuccess(
+      res,
+      {
+        ticket,
+        assignment: {
+          strategy,
+          teamId: ticket.teamId ?? null,
+          technicianId: ticket.assignedToId,
+        },
+      },
+      "Ticket assigned successfully",
+    );
   } catch (err: any) {
     if (err.statusCode) {
       return sendError(res, err.message, err.statusCode);
