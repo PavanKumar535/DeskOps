@@ -301,6 +301,9 @@ export async function scheduleTicketSlaJobs(
   }
 
   if (ticket.mergedIntoId) {
+    if (ticket.slaVersion > 0 && ticket.slaVersion !== options.previousSlaVersion) {
+      await cancelTicketSlaJobs(ticket.organisationId, ticket.id, ticket.slaVersion, queue);
+    }
     return {
       warningScheduled: false,
       escalationScheduled: false,
@@ -309,6 +312,9 @@ export async function scheduleTicketSlaJobs(
   }
 
   if (INELIGIBLE_SLA_STATUSES.includes(ticket.status) || ticket.slaPausedAt) {
+    if (ticket.slaVersion > 0 && ticket.slaVersion !== options.previousSlaVersion) {
+      await cancelTicketSlaJobs(ticket.organisationId, ticket.id, ticket.slaVersion, queue);
+    }
     return {
       warningScheduled: false,
       escalationScheduled: false,

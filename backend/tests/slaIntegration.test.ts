@@ -198,4 +198,123 @@ describe("SLA API, Lifecycle & BullMQ Integration Suite", () => {
     expect(eventTypes).toContain("SLA_WARNING_75");
     expect(eventTypes).toContain("SLA_ESCALATED_100");
   });
+
+  it("reschedules and cancels SLA versions across triage, ON_HOLD, resume, resolve, close, reopen, and concurrent updates", async () => {
+    const createRes = await request(app)
+      .post("/api/v1/tickets")
+      .set("Authorization", `Bearer ${orgAResidentToken}`)
+      .send({
+        title: "Lifecycle SLA rescheduling check",
+        description: "End-to-end SLA version and deadline lifecycle test.",
+        priority: "MEDIUM",
+        category: "Plumbing",
+        propertyId: orgAProp1Id,
+        unitId: orgAUnit1Id,
+      });
+
+    expect(createRes.status).toBe(201);
+    const ticketId = createRes.body.data.ticket.id as string;
+    const initialDeadline = new Date(createRes.body.data.ticket.slaDeadline).getTime();
+
+    // Triage with priority change -> MEDIUM (24h) to URGENT (4h)
+    const triageRes = await request(app)
+      .post(`/api/v1/tickets/${ticketId}/triage`)
+      .set("Authorization", `Bearer ${orgAAdminToken}`)
+      .send({ priority: "URGENT", category: "Electrical" });
+
+    expect(triageRes.status).toBe(200);
+    expect(triageRes.body.data.ticket.slaVersion).toBe(2);
+    expect(new Date(triageRes.body.data.ticket.slaDeadline).getTime()).toBeLessThan(initialDeadline);
+
+    // Assign and move to IN_PROGRESS (non-SLA updates should preserve slaVersion = 2)
+    const assignRes = await request(app)
+      .post(`/api/v1/tickets/${ticketId}/assign`)
+      .set("Authorization", `Bearer ${orgAAdminToken}`)
+      .send({ technicianId: orgATechId });
+    expect(assignRes.status).toBe(200);
+    expect(assignRes.body.data.ticket.slaVersion).toBe(2);
+
+    const startRes = await request(app)
+      .patch(`/api/v1/tickets/${ticketId}/status`)
+      .set("Authorization", `Bearer ${orgAAdminToken}`)
+      .send({ status: "IN_PROGRESS" });
+    expect(startRes.status).toBe(200);
+    expect(startRes.body.data.ticket.slaVersion).toBe(2);
+
+    // Concurrent SLA deadline update vs ON_HOLD pause -> exactly one succeeds and one conflicts
+    const customDeadline = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString();
+    const [slaUpdateRes, holdRes] = await Promise.all([
+      request(app)
+        .patch(`/api/v1/tickets/${ticketId}/sla`)
+        .set("Authorization", `Bearer ${orgAAdminToken}`)
+        .send({ slaDeadline: customDeadline }),
+      request(app)
+        .patch(`/api/v1/tickets/${ticketId}/status`)
+        .set("Authorization", `Bearer ${orgAAdminToken}`)
+        .send({ status: "ON_HOLD" }),
+    ]);
+
+    const statuses = [slaUpdateRes.status, holdRes.status].sort();
+    expect(statuses).toEqual([200, 409]);
+
+    const afterRace = await prisma.ticket.findUniqueOrThrow({ where: { id: ticketId } });
+    expect(afterRace.slaVersion).toBe(3);
+
+    // Ensure ticket is ON_HOLD, then resume
+    if (afterRace.status !== TicketStatus.ON_HOLD) {
+      const pauseRes = await request(app)
+        .patch(`/api/v1/tickets/${ticketId}/status`)
+        .set("Authorization", `Bearer ${orgAAdminToken}`)
+        .send({ status: "ON_HOLD" });
+      expect(pauseRes.status).toBe(200);
+      expect(pauseRes.body.data.ticket.slaPausedAt).not.toBeNull();
+    }
+
+    const beforeResume = await prisma.ticket.findUniqueOrThrow({ where: { id: ticketId } });
+    const resumeRes = await request(app)
+      .patch(`/api/v1/tickets/${ticketId}/status`)
+      .set("Authorization", `Bearer ${orgAAdminToken}`)
+      .send({ status: "IN_PROGRESS" });
+    expect(resumeRes.status).toBe(200);
+    expect(resumeRes.body.data.ticket.slaPausedAt).toBeNull();
+    expect(resumeRes.body.data.ticket.slaVersion).toBe(beforeResume.slaVersion + 1);
+    expect(new Date(resumeRes.body.data.ticket.slaDeadline).getTime()).toBeGreaterThanOrEqual(
+      beforeResume.slaDeadline!.getTime()
+    );
+
+    // Resolve and close
+    const resolveRes = await request(app)
+      .post(`/api/v1/tickets/${ticketId}/resolve`)
+      .set("Authorization", `Bearer ${orgAAdminToken}`)
+      .send({ resolutionNotes: "Fixed" });
+    expect(resolveRes.status).toBe(200);
+    expect(resolveRes.body.data.ticket.slaVersion).toBe(beforeResume.slaVersion + 2);
+
+    const closeRes = await request(app)
+      .post(`/api/v1/tickets/${ticketId}/close`)
+      .set("Authorization", `Bearer ${orgAAdminToken}`);
+    expect(closeRes.status).toBe(200);
+    expect(closeRes.body.data.ticket.slaVersion).toBe(beforeResume.slaVersion + 3);
+
+    // Reopen -> fresh SLA schedule
+    const reopenRes = await request(app)
+      .post(`/api/v1/tickets/${ticketId}/reopen`)
+      .set("Authorization", `Bearer ${orgAResidentToken}`)
+      .send({ reason: "Reopened for verification" });
+    expect(reopenRes.status).toBe(200);
+    expect(reopenRes.body.data.ticket.status).toBe("TRIAGED");
+    expect(reopenRes.body.data.ticket.slaVersion).toBe(beforeResume.slaVersion + 4);
+    expect(reopenRes.body.data.ticket.slaDeadline).toBeTruthy();
+
+    if (redisAvailable) {
+      const activeWarn = await slaQueue.getJob(
+        buildSlaJobId("warning", orgAId, ticketId, reopenRes.body.data.ticket.slaVersion)
+      );
+      const staleWarn = await slaQueue.getJob(
+        buildSlaJobId("warning", orgAId, ticketId, 1)
+      );
+      expect(activeWarn).toBeTruthy();
+      expect(staleWarn).toBeFalsy();
+    }
+  });
 });
