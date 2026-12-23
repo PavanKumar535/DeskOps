@@ -8,6 +8,7 @@ import { sendSuccess } from "../utils/apiResponse";
 
 import { getOrganisation } from "../controllers/organisation.controller";
 import * as ticketController from "../controllers/ticket.controller";
+import * as teamController from "../controllers/team.controller";
 import * as attachmentController from "../controllers/attachment.controller";
 import {
   getOrganisationUser,
@@ -26,6 +27,12 @@ import {
   reopenTicketSchema,
   updateTicketSlaSchema,
 } from "../schemas/ticket.schema";
+import {
+  addTeamMemberSchema,
+  createTeamSchema,
+  updateTeamMemberStatusSchema,
+  updateTechnicianAvailabilitySchema,
+} from "../schemas/team.schema";
 
 const router = Router();
 
@@ -88,7 +95,13 @@ router.get("/technicians", async (req, res, next) => {
         organisationId: req.tenantId,
         role: UserRole.TECHNICIAN,
       },
-      select: { id: true, name: true, email: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        isActive: true,
+        isAvailable: true,
+      },
       orderBy: { name: "asc" },
     });
 
@@ -97,6 +110,34 @@ router.get("/technicians", async (req, res, next) => {
     next(err);
   }
 });
+
+// Teams and technician availability management
+router.get("/teams", teamController.listTeamsController);
+router.post(
+  "/teams",
+  requireOrganisationAdmin,
+  validateBody(createTeamSchema),
+  teamController.createTeamController
+);
+router.get("/teams/:id", teamController.getTeamByIdController);
+router.post(
+  "/teams/:id/members",
+  requireOrganisationAdmin,
+  validateBody(addTeamMemberSchema),
+  teamController.addTeamMemberController
+);
+router.patch(
+  "/teams/:id/members/:technicianId",
+  requireOrganisationAdmin,
+  validateBody(updateTeamMemberStatusSchema),
+  teamController.updateTeamMemberStatusController
+);
+router.patch(
+  "/admin/technicians/:id/availability",
+  requireOrganisationAdmin,
+  validateBody(updateTechnicianAvailabilitySchema),
+  teamController.updateTechnicianAvailabilityController
+);
 
 // Ticket attachment upload URL
 router.post(

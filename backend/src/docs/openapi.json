@@ -82,7 +82,12 @@
             "example": "HIGH"
           },
           "propertyId": { "type": "string", "format": "uuid" },
-          "unitId": { "type": "string", "format": "uuid" }
+          "unitId": { "type": "string", "format": "uuid" },
+          "teamId": { "type": "string", "format": "uuid" },
+          "assignmentStrategy": {
+            "type": "string",
+            "enum": ["MANUAL", "ROUND_ROBIN", "LEAST_LOADED"]
+          }
         }
       },
       "TriageTicketRequest": {
@@ -94,9 +99,48 @@
       },
       "AssignTicketRequest": {
         "type": "object",
+        "properties": {
+          "technicianId": { "type": "string", "format": "uuid" },
+          "teamId": { "type": "string", "format": "uuid" },
+          "strategy": {
+            "type": "string",
+            "enum": ["MANUAL", "ROUND_ROBIN", "LEAST_LOADED"],
+            "default": "MANUAL"
+          }
+        }
+      },
+      "CreateTeamRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "example": "Electrical Team" },
+          "description": { "type": "string", "example": "Handles electrical and HVAC issues" },
+          "defaultStrategy": {
+            "type": "string",
+            "enum": ["MANUAL", "ROUND_ROBIN", "LEAST_LOADED"],
+            "default": "ROUND_ROBIN"
+          }
+        }
+      },
+      "AddTeamMemberRequest": {
+        "type": "object",
         "required": ["technicianId"],
         "properties": {
           "technicianId": { "type": "string", "format": "uuid" }
+        }
+      },
+      "UpdateTeamMemberStatusRequest": {
+        "type": "object",
+        "required": ["isActive"],
+        "properties": {
+          "isActive": { "type": "boolean" }
+        }
+      },
+      "UpdateTechnicianAvailabilityRequest": {
+        "type": "object",
+        "properties": {
+          "isActive": { "type": "boolean" },
+          "isAvailable": { "type": "boolean" }
         }
       },
       "UpdateTicketStatusRequest": {
@@ -357,7 +401,112 @@
         "summary": "List Technicians",
         "security": [{ "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "List of available technicians in organisation" }
+          "200": { "description": "List of technicians in organisation with active and availability status" }
+        }
+      }
+    },
+    "/api/v1/teams": {
+      "get": {
+        "summary": "List Teams and Member Workloads",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Teams in organisation with members and active ticket counts" },
+          "403": { "description": "Insufficient permissions" }
+        }
+      },
+      "post": {
+        "summary": "Create Team",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateTeamRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Team created" },
+          "403": { "description": "Organisation administrator access required" }
+        }
+      }
+    },
+    "/api/v1/teams/{id}": {
+      "get": {
+        "summary": "Get Team Details",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Team details with member workloads" },
+          "404": { "description": "Team not found" }
+        }
+      }
+    },
+    "/api/v1/teams/{id}/members": {
+      "post": {
+        "summary": "Add Technician to Team",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AddTeamMemberRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Team member added" },
+          "403": { "description": "Organisation administrator access required" },
+          "404": { "description": "Team or technician not found in organisation" }
+        }
+      }
+    },
+    "/api/v1/teams/{id}/members/{technicianId}": {
+      "patch": {
+        "summary": "Activate or Deactivate Team Member",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "technicianId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateTeamMemberStatusRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Team member status updated" },
+          "403": { "description": "Organisation administrator access required" }
+        }
+      }
+    },
+    "/api/v1/admin/technicians/{id}/availability": {
+      "patch": {
+        "summary": "Update Technician Active/Availability Status",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateTechnicianAvailabilityRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Technician availability updated" },
+          "403": { "description": "Organisation administrator access required" },
+          "404": { "description": "Technician not found in organisation" }
         }
       }
     },
@@ -446,7 +595,10 @@
         },
         "responses": {
           "200": { "description": "Ticket assigned" },
-          "409": { "description": "Concurrency conflict (version mismatch)" }
+          "400": { "description": "Invalid strategy, inactive technician, cross-team violation, or ineligible status" },
+          "403": { "description": "Insufficient permissions" },
+          "404": { "description": "Ticket, team, or technician not found in organisation" },
+          "409": { "description": "Concurrency conflict or no eligible technicians in team" }
         }
       }
     },

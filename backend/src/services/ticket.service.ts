@@ -9,13 +9,15 @@ import {
   TicketStatus,
   TicketPriority,
   UserRole,
+  AssignmentStrategy,
 } from "../generated/prisma/enums";
 import { AuthenticatedUser } from "../types/express";
-import { CreateTicketInput } from "../schemas/ticket.schema";
+import { AssignTicketInput, CreateTicketInput } from "../schemas/ticket.schema";
 import {
   calculateSlaDeadline,
   syncTicketSlaJobs,
 } from "./sla.service";
+import { lockAndSelectTeamTechnician } from "./assignment.service";
 
 export interface ServiceError extends Error {
   statusCode: number;
@@ -102,6 +104,22 @@ export async function createTicket(
   input: CreateTicketInput
 ) {
   assertRole(actor, [UserRole.RESIDENT, UserRole.STAFF, UserRole.ORG_ADMIN], "create tickets");
+
+  const requestedStrategy = input.assignmentStrategy as AssignmentStrategy | undefined;
+  const isAutoAssignOnCreate =
+    requestedStrategy === AssignmentStrategy.ROUND_ROBIN ||
+    requestedStrategy === AssignmentStrategy.LEAST_LOADED;
+
+  if (isAutoAssignOnCreate) {
+    assertRole(actor, ALL_TICKET_MANAGERS, "assign technicians");
+    if (!input.teamId) {
+      throw createServiceError(
+        "teamId is required when automatic assignmentStrategy is specified",
+        400
+      );
+    }
+  }
+
   const createdTicket = await prisma.$transaction(async (tx) => {
     const property = await tx.property.findFirst({
       where: { id: input.propertyId, organisationId },
@@ -137,10 +155,49 @@ export async function createTicket(
       throw createServiceError("Residents can only create tickets for their own unit", 403);
     }
 
+    let validatedTeamId: string | null = null;
+    let selectedTechnician: {
+      technicianId: string;
+      name: string;
+      email: string;
+    } | null = null;
+    let activeTicketCount: number | undefined;
+
+    if (input.teamId) {
+      if (isAutoAssignOnCreate) {
+        const selection = await lockAndSelectTeamTechnician(
+          tx,
+          organisationId,
+          input.teamId,
+          requestedStrategy as "ROUND_ROBIN" | "LEAST_LOADED"
+        );
+        validatedTeamId = selection.team.id;
+        selectedTechnician = selection.selected;
+        activeTicketCount = selection.activeTicketCount;
+      } else {
+        const team = await tx.team.findUnique({
+          where: {
+            id_organisationId: { id: input.teamId, organisationId },
+          },
+          select: { id: true, isActive: true },
+        });
+        if (!team) {
+          throw createServiceError("Team not found in this organisation", 404);
+        }
+        if (!team.isActive) {
+          throw createServiceError("Selected team is inactive", 400);
+        }
+        validatedTeamId = team.id;
+      }
+    }
+
     const priority =
       (input.priority as TicketPriority) || TicketPriority.MEDIUM;
     const now = new Date();
     const slaDeadline = calculateSlaDeadline(now, priority);
+    const initialStatus = selectedTechnician
+      ? TicketStatus.ASSIGNED
+      : TicketStatus.NEW;
 
     const ticket = await tx.ticket.create({
       data: {
@@ -148,10 +205,12 @@ export async function createTicket(
         description: input.description,
         priority,
         category: input.category || "General",
-        status: TicketStatus.NEW,
+        status: initialStatus,
         organisationId,
         propertyId: input.propertyId,
         unitId: input.unitId,
+        teamId: validatedTeamId,
+        assignedToId: selectedTechnician?.technicianId ?? null,
         createdById: actor.id,
         slaStartedAt: now,
         slaDeadline,
@@ -160,7 +219,13 @@ export async function createTicket(
       include: {
         property: true,
         unit: true,
+        team: {
+          select: { id: true, name: true },
+        },
         creator: {
+          select: { id: true, name: true, email: true, role: true },
+        },
+        assignedTo: {
           select: { id: true, name: true, email: true, role: true },
         },
       },
@@ -177,9 +242,46 @@ export async function createTicket(
         metadata: {
           slaDeadline: slaDeadline.toISOString(),
           slaVersion: 1,
+          ...(validatedTeamId ? { teamId: validatedTeamId } : {}),
         },
       },
     });
+
+    if (selectedTechnician && requestedStrategy) {
+      await tx.ticketEvent.create({
+        data: {
+          organisationId,
+          ticketId: ticket.id,
+          actorId: actor.id,
+          eventType: "TICKET_ASSIGNED",
+          previousStatus: TicketStatus.NEW,
+          newStatus: TicketStatus.ASSIGNED,
+          description: `Ticket auto-assigned (${requestedStrategy}) to ${selectedTechnician.name} (${selectedTechnician.email})`,
+          metadata: {
+            strategy: requestedStrategy,
+            teamId: validatedTeamId,
+            technicianId: selectedTechnician.technicianId,
+            ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organisationId,
+          actorId: actor.id,
+          action: "TICKET_AUTO_ASSIGNED",
+          entityType: "Ticket",
+          entityId: ticket.id,
+          newValues: {
+            strategy: requestedStrategy,
+            teamId: validatedTeamId,
+            assignedToId: selectedTechnician.technicianId,
+            ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
+          },
+        },
+      });
+    }
 
     return ticket;
   });
@@ -224,6 +326,9 @@ export async function getTickets(
       unit: {
         select: { id: true, unitNumber: true },
       },
+      team: {
+        select: { id: true, name: true },
+      },
       creator: {
         select: { id: true, name: true, email: true, role: true },
       },
@@ -254,6 +359,9 @@ export async function getTicketById(
     include: {
       property: true,
       unit: true,
+      team: {
+        select: { id: true, name: true },
+      },
       creator: {
         select: { id: true, name: true, email: true, role: true },
       },
@@ -414,10 +522,30 @@ export async function triageTicket(
 export async function assignTicket(
   ticketId: string,
   organisationId: string,
-  technicianId: string,
+  assignmentInput: string | AssignTicketInput,
   actor: AuthenticatedUser
 ) {
   assertRole(actor, ALL_TICKET_MANAGERS, "assign technicians");
+
+  const normalizedInput: AssignTicketInput =
+    typeof assignmentInput === "string"
+      ? { technicianId: assignmentInput, strategy: "MANUAL" }
+      : assignmentInput;
+
+  const strategy: AssignmentStrategy =
+    (normalizedInput.strategy as AssignmentStrategy | undefined) ??
+    (normalizedInput.technicianId
+      ? AssignmentStrategy.MANUAL
+      : ("" as AssignmentStrategy));
+
+  if (
+    strategy !== AssignmentStrategy.MANUAL &&
+    strategy !== AssignmentStrategy.ROUND_ROBIN &&
+    strategy !== AssignmentStrategy.LEAST_LOADED
+  ) {
+    throw createServiceError("Invalid assignment strategy", 400);
+  }
+
   return prisma.$transaction(async (tx) => {
     // Check tenant-scoped ticket existence first to avoid leaking technician details.
     const ticket = await tx.ticket.findFirst({
@@ -430,31 +558,7 @@ export async function assignTicket(
 
     await assertStoreAccess(ticket, actor, organisationId);
 
-    const technician = await tx.user.findUnique({
-      where: {
-        id_organisationId: {
-          id: technicianId,
-          organisationId,
-        },
-      },
-    });
-
-    if (!technician || technician.role !== UserRole.TECHNICIAN) {
-      throw createServiceError(
-        "Technician not found in this organisation",
-        404
-      );
-    }
-
     const isReassignment = ticket.assignedToId !== null;
-
-    // Treat a duplicate assignment to the current technician as a conflict,
-    // rather than recording it as a successful reassignment. This also makes
-    // parallel retries of the same initial assignment idempotently conflict.
-    if (ticket.assignedToId === technicianId) {
-      throw createServiceError("Ticket is already assigned to this technician.", 409);
-    }
-
     const canAssign = ticket.status === TicketStatus.TRIAGED && !isReassignment;
     const reassignableStatuses: TicketStatus[] = [
       TicketStatus.ASSIGNED,
@@ -470,15 +574,133 @@ export async function assignTicket(
       );
     }
 
+    if (
+      ticket.teamId &&
+      normalizedInput.teamId &&
+      ticket.teamId !== normalizedInput.teamId
+    ) {
+      throw createServiceError(
+        "Cross-team assignment is not allowed: ticket belongs to another team",
+        400
+      );
+    }
+
+    const effectiveTeamId = ticket.teamId ?? normalizedInput.teamId ?? null;
+
+    let selectedTechnicianId: string;
+    let selectedTechnicianName: string;
+    let selectedTechnicianEmail: string;
+    let activeTicketCount: number | undefined;
+
+    if (strategy === AssignmentStrategy.MANUAL) {
+      const technicianId = normalizedInput.technicianId;
+      if (!technicianId) {
+        throw createServiceError("technicianId is required for MANUAL assignment", 400);
+      }
+
+      // Treat a duplicate assignment to the current technician as a conflict,
+      // rather than recording it as a successful reassignment. This also makes
+      // parallel retries of the same initial assignment idempotently conflict.
+      if (ticket.assignedToId === technicianId) {
+        throw createServiceError("Ticket is already assigned to this technician.", 409);
+      }
+
+      const technician = await tx.user.findUnique({
+        where: {
+          id_organisationId: {
+            id: technicianId,
+            organisationId,
+          },
+        },
+      });
+
+      if (!technician || technician.role !== UserRole.TECHNICIAN) {
+        throw createServiceError(
+          "Technician not found in this organisation",
+          404
+        );
+      }
+
+      if (!technician.isActive || !technician.isAvailable) {
+        throw createServiceError(
+          "Technician is inactive or unavailable",
+          400
+        );
+      }
+
+      if (effectiveTeamId) {
+        const team = await tx.team.findUnique({
+          where: {
+            id_organisationId: { id: effectiveTeamId, organisationId },
+          },
+          select: { id: true, isActive: true },
+        });
+
+        if (!team) {
+          throw createServiceError("Team not found in this organisation", 404);
+        }
+
+        if (!team.isActive) {
+          throw createServiceError("Selected team is inactive", 400);
+        }
+
+        const membership = await tx.teamMember.findFirst({
+          where: {
+            organisationId,
+            teamId: effectiveTeamId,
+            technicianId,
+            isActive: true,
+          },
+        });
+
+        if (!membership) {
+          throw createServiceError(
+            "Cross-team assignment is not allowed: technician is not an active member of the selected team",
+            400
+          );
+        }
+      }
+
+      selectedTechnicianId = technician.id;
+      selectedTechnicianName = technician.name;
+      selectedTechnicianEmail = technician.email;
+    } else {
+      if (!effectiveTeamId) {
+        throw createServiceError(
+          "Team ID is required for automatic assignment",
+          400
+        );
+      }
+
+      const selection = await lockAndSelectTeamTechnician(
+        tx,
+        organisationId,
+        effectiveTeamId,
+        strategy as "ROUND_ROBIN" | "LEAST_LOADED",
+        {
+          excludeTechnicianId: isReassignment
+            ? (ticket.assignedToId ?? undefined)
+            : undefined,
+        }
+      );
+
+      selectedTechnicianId = selection.selected.technicianId;
+      selectedTechnicianName = selection.selected.name;
+      selectedTechnicianEmail = selection.selected.email;
+      activeTicketCount = selection.activeTicketCount;
+    }
+
     const result = await tx.ticket.updateMany({
       where: {
         id: ticketId,
         organisationId,
         status: ticket.status,
         assignedToId: ticket.assignedToId,
+        teamId: ticket.teamId,
       },
       data: {
-        assignedToId: technicianId,
+        assignedToId: selectedTechnicianId,
+        ...(effectiveTeamId ? { teamId: effectiveTeamId } : {}),
         ...(canAssign ? { status: TicketStatus.ASSIGNED } : {}),
       },
     });
@@ -504,8 +726,36 @@ export async function assignTicket(
         previousStatus: ticket.status,
         newStatus: canAssign ? TicketStatus.ASSIGNED : ticket.status,
         description: isReassignment
-          ? `Ticket reassigned from ${ticket.assignedToId} to ${technician.name} (${technician.email})`
-          : `Ticket assigned to ${technician.name} (${technician.email})`,
+          ? `Ticket reassigned (${strategy}) from ${ticket.assignedToId} to ${selectedTechnicianName} (${selectedTechnicianEmail})`
+          : `Ticket assigned (${strategy}) to ${selectedTechnicianName} (${selectedTechnicianEmail})`,
+        metadata: {
+          strategy,
+          teamId: effectiveTeamId,
+          technicianId: selectedTechnicianId,
+          ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
+        },
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        organisationId,
+        actorId: actor.id,
+        action: isReassignment ? "TICKET_REASSIGNED" : "TICKET_ASSIGNED",
+        entityType: "Ticket",
+        entityId: ticketId,
+        oldValues: {
+          assignedToId: ticket.assignedToId,
+          teamId: ticket.teamId,
+          status: ticket.status,
+        },
+        newValues: {
+          assignedToId: selectedTechnicianId,
+          teamId: effectiveTeamId,
+          status: canAssign ? TicketStatus.ASSIGNED : ticket.status,
+          strategy,
+          ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
+        },
       },
     });
 
@@ -514,6 +764,9 @@ export async function assignTicket(
       include: {
         property: true,
         unit: true,
+        team: {
+          select: { id: true, name: true },
+        },
         creator: true,
         assignedTo: true,
       },

@@ -18,7 +18,20 @@ export const createTicketSchema = z.object({
   category: z.string().trim().optional(),
   propertyId: z.string().uuid("Invalid property ID format"),
   unitId: z.string().uuid("Invalid unit ID format"),
-});
+  teamId: z.string().uuid("Invalid team ID format").optional(),
+  assignmentStrategy: z
+    .enum(["MANUAL", "ROUND_ROBIN", "LEAST_LOADED"])
+    .optional(),
+}).refine(
+  (value) =>
+    !value.assignmentStrategy ||
+    value.assignmentStrategy === "MANUAL" ||
+    Boolean(value.teamId),
+  {
+    message: "teamId is required when automatic assignmentStrategy is specified",
+    path: ["teamId"],
+  }
+);
 
 export const updateTicketStatusSchema = z.object({
   status: z.enum(
@@ -37,9 +50,45 @@ export const triageTicketSchema = z.object({
   category: z.string().trim().optional(),
 });
 
-export const assignTicketSchema = z.object({
-  technicianId: z.string().uuid("Invalid technician user ID format"),
-});
+export const assignTicketSchema = z
+  .object({
+    technicianId: z.string().uuid("Invalid technician user ID format").optional(),
+    teamId: z.string().uuid("Invalid team ID format").optional(),
+    strategy: z.enum(["MANUAL", "ROUND_ROBIN", "LEAST_LOADED"]).optional(),
+  })
+  .superRefine((value, ctx) => {
+    const resolvedStrategy =
+      value.strategy ?? (value.technicianId ? "MANUAL" : undefined);
+
+    if (!resolvedStrategy) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Either technicianId (for MANUAL assignment) or strategy (ROUND_ROBIN / LEAST_LOADED) is required",
+      });
+      return;
+    }
+
+    if (resolvedStrategy === "MANUAL" && !value.technicianId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["technicianId"],
+        message: "technicianId is required for MANUAL assignment",
+      });
+    }
+
+    if (
+      (resolvedStrategy === "ROUND_ROBIN" ||
+        resolvedStrategy === "LEAST_LOADED") &&
+      value.technicianId
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["technicianId"],
+        message: "technicianId must not be supplied with automatic assignment strategies",
+      });
+    }
+  });
 
 export const resolveTicketSchema = z.object({
   resolutionNotes: z.string().trim().optional(),
