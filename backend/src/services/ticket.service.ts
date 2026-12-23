@@ -352,10 +352,16 @@ export async function triageTicket(
       updateData.category = data.category;
     }
 
-    const shouldUpdateSla = priorityChanged || !ticket.slaDeadline;
+    const shouldUpdateSla =
+      priorityChanged ||
+      !ticket.slaDeadline ||
+      ticket.status === TicketStatus.REOPENED;
     if (shouldUpdateSla) {
       const effectivePriority = (updateData.priority ?? ticket.priority) as TicketPriority;
-      const slaStartedAt = ticket.slaStartedAt ?? ticket.createdAt;
+      const slaStartedAt =
+        ticket.status === TicketStatus.REOPENED
+          ? new Date()
+          : (ticket.slaStartedAt ?? ticket.createdAt);
       updateData.slaStartedAt = slaStartedAt;
       updateData.slaDeadline = calculateSlaDeadline(slaStartedAt, effectivePriority);
       updateData.slaWarningSentAt = null;
@@ -560,6 +566,7 @@ export async function resolveTicket(
         organisationId,
         status: ticket.status,
         assignedToId: ticket.assignedToId,
+        slaVersion: ticket.slaVersion,
       },
       data: {
         status: TicketStatus.RESOLVED,
@@ -666,6 +673,7 @@ export async function closeTicket(
         organisationId,
         status: ticket.status,
         assignedToId: ticket.assignedToId,
+        slaVersion: ticket.slaVersion,
       },
       data: {
         status: TicketStatus.CLOSED,
@@ -764,6 +772,7 @@ export async function reopenTicket(
         organisationId,
         status: TicketStatus.CLOSED,
         assignedToId: ticket.assignedToId,
+        slaVersion: ticket.slaVersion,
       },
       data: {
         status: TicketStatus.TRIAGED,
@@ -1111,13 +1120,13 @@ export async function mergeTickets(
       },
     });
 
-    // Close and link duplicate ticket.
-    const mergedDuplicate = await tx.ticket.update({
+    // Close and link duplicate ticket with optimistic concurrency protection.
+    const mergeUpdate = await tx.ticket.updateMany({
       where: {
-        id_organisationId: {
-          id: resolvedDuplicateTicketId,
-          organisationId,
-        },
+        id: resolvedDuplicateTicketId,
+        organisationId,
+        mergedIntoId: null,
+        slaVersion: duplicateTicket.slaVersion,
       },
       data: {
         status: TicketStatus.CLOSED,
@@ -1126,6 +1135,22 @@ export async function mergeTickets(
         mergedIntoId: originalTicketId,
         slaPausedAt: null,
         slaVersion: duplicateTicket.slaVersion + 1,
+      },
+    });
+
+    if (mergeUpdate.count === 0) {
+      throw createServiceError(
+        "Ticket changed while merging. Refresh and try again.",
+        409
+      );
+    }
+
+    const mergedDuplicate = await tx.ticket.findUniqueOrThrow({
+      where: {
+        id_organisationId: {
+          id: resolvedDuplicateTicketId,
+          organisationId,
+        },
       },
     });
 
