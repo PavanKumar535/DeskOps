@@ -621,7 +621,7 @@ export async function assignTicket(
         );
       }
 
-      if (!technician.isActive || !technician.isAvailable) {
+      if (technician.isActive === false || technician.isAvailable === false) {
         throw createServiceError(
           "Technician is inactive or unavailable",
           400

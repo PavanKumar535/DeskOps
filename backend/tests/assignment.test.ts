@@ -570,5 +570,78 @@ describe("Team Round-Robin and Least-Loaded Assignment", () => {
         })
       );
     });
+
+    it("rejects inactive or unavailable technicians on manual assignment while preserving compatibility with omitted flags", async () => {
+      ticketFindFirstMock.mockResolvedValueOnce({
+        id: ticketId,
+        organisationId: orgAId,
+        status: TicketStatus.TRIAGED,
+        assignedToId: null,
+        teamId: null,
+        propertyId: propId,
+      });
+      userFindUniqueMock.mockResolvedValueOnce({
+        id: tech1Id,
+        organisationId: orgAId,
+        role: UserRole.TECHNICIAN,
+        name: "Inactive Tech",
+        email: "inactive@acme.com",
+        isActive: false,
+        isAvailable: true,
+      });
+
+      await expect(
+        assignTicket(ticketId, orgAId, tech1Id, adminActor)
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      ticketFindFirstMock.mockResolvedValueOnce({
+        id: ticketId,
+        organisationId: orgAId,
+        status: TicketStatus.TRIAGED,
+        assignedToId: null,
+        teamId: null,
+        propertyId: propId,
+      });
+      userFindUniqueMock.mockResolvedValueOnce({
+        id: tech2Id,
+        organisationId: orgAId,
+        role: UserRole.TECHNICIAN,
+        name: "Unavailable Tech",
+        email: "unavailable@acme.com",
+        isActive: true,
+        isAvailable: false,
+      });
+
+      await expect(
+        assignTicket(ticketId, orgAId, tech2Id, adminActor)
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      ticketFindFirstMock.mockResolvedValueOnce({
+        id: ticketId,
+        organisationId: orgAId,
+        status: TicketStatus.TRIAGED,
+        assignedToId: null,
+        teamId: null,
+        propertyId: propId,
+      });
+      userFindUniqueMock.mockResolvedValueOnce({
+        id: tech3Id,
+        organisationId: orgAId,
+        role: UserRole.TECHNICIAN,
+        name: "Legacy Mock Tech",
+        email: "legacy@acme.com",
+      });
+      ticketFindUniqueOrThrowMock.mockResolvedValueOnce({
+        id: ticketId,
+        organisationId: orgAId,
+        status: TicketStatus.ASSIGNED,
+        assignedToId: tech3Id,
+        teamId: null,
+      });
+
+      const assigned = await assignTicket(ticketId, orgAId, tech3Id, adminActor);
+      expect(assigned.assignedToId).toBe(tech3Id);
+      expect(assigned.status).toBe(TicketStatus.ASSIGNED);
+    });
   });
 });
