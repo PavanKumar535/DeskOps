@@ -6,7 +6,7 @@ import { tenantMiddleware } from "../middleware/tenant";
 import { validateBody } from "../middleware/validate";
 import { sendSuccess } from "../utils/apiResponse";
 
-import { getOrganisation } from "../controllers/organisation.controller";
+import { getOrganisation, updateOrganisation } from "../controllers/organisation.controller";
 import * as ticketController from "../controllers/ticket.controller";
 import * as teamController from "../controllers/team.controller";
 import * as attachmentController from "../controllers/attachment.controller";
@@ -33,6 +33,7 @@ import {
   updateTeamMemberStatusSchema,
   updateTechnicianAvailabilitySchema,
 } from "../schemas/team.schema";
+import { updateOrganisationSchema } from "../schemas/organisation.schema";
 
 const router = Router();
 
@@ -41,6 +42,12 @@ router.use(requireAuth, tenantMiddleware);
 
 // Organisation
 router.get("/organisation", getOrganisation);
+router.patch(
+  "/organisation",
+  requireOrganisationAdmin,
+  validateBody(updateOrganisationSchema),
+  updateOrganisation
+);
 
 // Organisation administration. Every query is scoped to the authenticated tenant.
 router.get("/admin/users", requireOrganisationAdmin, listOrganisationUsers);

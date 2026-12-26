@@ -18,7 +18,14 @@ export async function seedDatabase() {
   if (!orgA) {
     orgA = await prisma.organisation.create({
       data: {
+        code: "ORG-ACME-0001",
         name: "Acme Facilities Management",
+        description: "Multi-site commercial and residential facilities operations.",
+        contactEmail: "operations@acme.com",
+        contactPhone: "+1 (415) 555-0140",
+        address: "100 Market St, San Francisco, CA",
+        website: "https://acme-facilities.example.com",
+        timezone: "America/Los_Angeles",
       },
     });
     console.log(`Created Organisation A: ${orgA.name} (${orgA.id})`);
@@ -201,7 +208,14 @@ export async function seedDatabase() {
   if (!orgB) {
     orgB = await prisma.organisation.create({
       data: {
+        code: "ORG-APEX-0001",
         name: "Apex Property Holdings",
+        description: "Commercial property portfolio and preventive maintenance.",
+        contactEmail: "support@apex.com",
+        contactPhone: "+1 (212) 555-0185",
+        address: "200 Grand Ave, New York, NY",
+        website: "https://apex-properties.example.com",
+        timezone: "America/New_York",
       },
     });
     console.log(`Created Organisation B: ${orgB.name} (${orgB.id})`);

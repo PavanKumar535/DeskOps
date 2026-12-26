@@ -7,11 +7,13 @@ import { TicketList } from "./tickets/TicketList";
 import { TicketDetail } from "./tickets/TicketDetail";
 import { CreateTicketModal } from "./tickets/CreateTicketModal";
 import { InvitationsManagement, UsersManagement } from "./AdminManagement";
+import { OrganisationManagement } from "./OrganisationManagement";
 
 interface DashboardProps {
   user: User;
   token: string;
   health: HealthStatus;
+  onOrganisationUpdated?: (organisation: { id: string; name: string }) => void;
 }
 
 export type TicketEventListener = (event: TicketChangedEvent) => void;
@@ -31,7 +33,12 @@ function sectionFromHash() {
   return hash.startsWith("#ticket-queue") ? "#ticket-queue" : hash;
 }
 
-export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => {
+export const Dashboard: React.FC<DashboardProps> = ({
+  user,
+  token,
+  health,
+  onOrganisationUpdated,
+}) => {
   const [activeSection, setActiveSection] = useState(sectionFromHash);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
@@ -464,25 +471,33 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => 
           )}
         </section>
 
-        <section className="isolation-box" id="tenant-security">
-          <div className="isolation-icon">⌑</div>
-          <div className="isolation-info">
-            <span className="eyebrow">TENANT BOUNDARY</span>
-            <h4>Organisation data stays isolated</h4>
-            <p>
-              Workspace requests use the authenticated organisation context for{" "}
-              <strong>{user.organisation.name}</strong>.
-            </p>
-          </div>
-          <span className="badge badge-tenant">Isolated</span>
-          {user.role === "ORG_ADMIN" && (
-            <button className="btn-secondary" onClick={testCrossTenantIsolation}
-              disabled={testingCrossTenant}>
-              {testingCrossTenant ? "Checking…" : "Check missing-resource response"}
-              <span aria-hidden="true">→</span>
-            </button>
-          )}
-        </section>
+        <div id="tenant-security" className="organisation-workspace">
+          <OrganisationManagement
+            token={token}
+            userRole={user.role}
+            onOrganisationUpdated={onOrganisationUpdated}
+          />
+
+          <section className="isolation-box">
+            <div className="isolation-icon">⌑</div>
+            <div className="isolation-info">
+              <span className="eyebrow">TENANT BOUNDARY</span>
+              <h4>Organisation data stays isolated</h4>
+              <p>
+                Workspace requests use the authenticated organisation context for{" "}
+                <strong>{user.organisation.name}</strong>.
+              </p>
+            </div>
+            <span className="badge badge-tenant">Isolated</span>
+            {user.role === "ORG_ADMIN" && (
+              <button className="btn-secondary" onClick={testCrossTenantIsolation}
+                disabled={testingCrossTenant}>
+                {testingCrossTenant ? "Checking…" : "Check missing-resource response"}
+                <span aria-hidden="true">→</span>
+              </button>
+            )}
+          </section>
+        </div>
 
         {user.role === "ORG_ADMIN" && (
           <>

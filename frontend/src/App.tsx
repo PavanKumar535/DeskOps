@@ -153,6 +153,24 @@ function App() {
     void verifyToken(token);
   };
 
+  const handleOrganisationUpdated = useCallback(
+    (updatedOrganisation: { id: string; name: string }) => {
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              organisation: {
+                ...prev.organisation,
+                id: updatedOrganisation.id,
+                name: updatedOrganisation.name,
+              },
+            }
+          : prev
+      );
+    },
+    []
+  );
+
   if (loading) {
     return (
       <div className="app-loading">
@@ -209,6 +227,7 @@ function App() {
               user={user}
               token={token}
               health={health}
+              onOrganisationUpdated={handleOrganisationUpdated}
             />
           )}
         </main>
