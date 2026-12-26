@@ -197,6 +197,46 @@
           "subject": { "type": "string", "example": "Heating issue in lobby" },
           "body": { "type": "string", "example": "Lobby radiator is cold." }
         }
+      },
+      "OrganisationCounts": {
+        "type": "object",
+        "properties": {
+          "users": { "type": "integer", "example": 10 },
+          "properties": { "type": "integer", "example": 5 },
+          "units": { "type": "integer", "example": 40 },
+          "tickets": { "type": "integer", "example": 25 },
+          "teams": { "type": "integer", "example": 3 }
+        }
+      },
+      "OrganisationProfile": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "code": { "type": "string", "example": "ORG-ACME-4F9A" },
+          "name": { "type": "string", "example": "Acme Facilities Management" },
+          "description": { "type": "string", "nullable": true },
+          "contactEmail": { "type": "string", "format": "email", "nullable": true },
+          "contactPhone": { "type": "string", "nullable": true },
+          "address": { "type": "string", "nullable": true },
+          "website": { "type": "string", "format": "uri", "nullable": true },
+          "timezone": { "type": "string", "example": "Asia/Kolkata" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "counts": { "$ref": "#/components/schemas/OrganisationCounts" }
+        }
+      },
+      "UpdateOrganisationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "description": { "type": "string", "maxLength": 1000, "nullable": true },
+          "contactEmail": { "type": "string", "format": "email", "maxLength": 255, "nullable": true },
+          "contactPhone": { "type": "string", "minLength": 7, "maxLength": 30, "nullable": true },
+          "address": { "type": "string", "maxLength": 300, "nullable": true },
+          "website": { "type": "string", "format": "uri", "maxLength": 255, "nullable": true },
+          "timezone": { "type": "string", "example": "Asia/Kolkata" }
+        }
       }
     }
   },
@@ -381,9 +421,70 @@
     "/api/v1/organisation": {
       "get": {
         "summary": "Organisation Details",
+        "description": "Returns the authenticated user's organisation profile, unique code, and linked operational counts scoped by req.tenantId. New organisations are created exclusively through the controlled backend provisioning service/CLI (npm run org:provision).",
         "security": [{ "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Current tenant organisation information" }
+          "200": {
+            "description": "Current tenant organisation profile and linked counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "example": "success" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "organisation": { "$ref": "#/components/schemas/OrganisationProfile" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Authentication required" },
+          "403": { "description": "Tenant context missing or cross-tenant spoofing attempted" },
+          "404": { "description": "Organisation not found" }
+        }
+      },
+      "patch": {
+        "summary": "Update Organisation Profile",
+        "description": "ORG_ADMIN only. Updates the current tenant's name and profile fields using req.tenantId and records old/new values in AuditLog. Rejects immutable fields (id, code, organisationId, ownership fields).",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateOrganisationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Organisation profile updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "example": "success" },
+                    "message": { "type": "string", "example": "Organisation profile updated successfully" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "organisation": { "$ref": "#/components/schemas/OrganisationProfile" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation failed or immutable fields provided" },
+          "401": { "description": "Authentication required" },
+          "403": { "description": "Organisation administrator access required or cross-tenant spoofing attempted" },
+          "404": { "description": "Organisation not found" }
         }
       }
     },

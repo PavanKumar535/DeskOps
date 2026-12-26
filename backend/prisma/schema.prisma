@@ -52,10 +52,17 @@ enum AssignmentStrategy {
 }
 
 model Organisation {
-  id        String   @id @default(uuid())
-  name      String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String   @id @default(uuid())
+  code         String   @unique @default(dbgenerated("('ORG-' || UPPER(SUBSTRING(REPLACE(gen_random_uuid()::text, '-', ''), 1, 8)))"))
+  name         String
+  description  String?
+  contactEmail String?
+  contactPhone String?
+  address      String?
+  website      String?
+  timezone     String   @default("UTC")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   users          User[]
   properties     Property[]
