@@ -7,6 +7,7 @@ import { TicketList } from "./tickets/TicketList";
 import { TicketDetail } from "./tickets/TicketDetail";
 import { CreateTicketModal } from "./tickets/CreateTicketModal";
 import { InvitationsManagement, UsersManagement } from "./AdminManagement";
+import { BusinessCalendar } from "./BusinessCalendar";
 
 interface DashboardProps {
   user: User;
@@ -312,6 +313,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => 
                 aria-label="Invitations" title="Invitations" onClick={() => setMobileNavOpen(false)}>
                 <span>✉</span><b>Invitations</b>
               </a>
+              <a href="#business-calendar" className={activeSection === "#business-calendar" ? "active" : undefined}
+                aria-current={activeSection === "#business-calendar" ? "location" : undefined}
+                aria-label="Business hours and calendar" title="Business hours and calendar" onClick={() => setMobileNavOpen(false)}>
+                <span>◷</span><b>Business calendar</b>
+              </a>
             </>
           )}
         </nav>
@@ -488,6 +494,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, token, health }) => 
           <>
             <UsersManagement token={token} />
             <InvitationsManagement token={token} />
+            <BusinessCalendar token={token} />
           </>
         )}
 

@@ -1,0 +1,4 @@
+ALTER TABLE "Property"
+ADD COLUMN "businessStartMinute" INTEGER,
+ADD COLUMN "businessEndMinute" INTEGER,
+ADD COLUMN "workingDays" INTEGER[] NOT NULL DEFAULT ARRAY[]::INTEGER[];
