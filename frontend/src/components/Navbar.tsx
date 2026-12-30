@@ -5,9 +5,11 @@ interface NavbarProps {
   user: User | null;
   health: HealthStatus;
   onLogout: () => void;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ user, health, onLogout }) => {
+export const Navbar: React.FC<NavbarProps> = ({ user, health, onLogout, theme, onToggleTheme }) => {
   const initials = user?.name.split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase();
   return (
     <header className="navbar">
@@ -20,6 +22,9 @@ export const Navbar: React.FC<NavbarProps> = ({ user, health, onLogout }) => {
       </div>
 
       <div className="navbar-actions">
+        <button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>
+          <span aria-hidden="true">{theme === "dark" ? "☼" : "☾"}</span><b>{theme === "dark" ? "Light" : "Dark"}</b>
+        </button>
         <div className="health-badge">
           <span className={`status-dot ${health.api && health.db ? "online" : "offline"}`} />
           <span>{health.api && health.db ? "All systems operational" : "Service connection limited"}</span>

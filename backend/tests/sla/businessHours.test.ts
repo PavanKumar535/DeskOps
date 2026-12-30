@@ -1,0 +1,139 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  calculateBusinessMinutes,
+  calculateBusinessDueDate,
+} from "../../src/services/businessHours.service";
+
+describe("Business Hours SLA Calculation", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("should exclude Saturday and Sunday when calculating business hours", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-11T16:00:00.000Z"));
+
+    const start = new Date();
+    vi.advanceTimersByTime(67 * 60 * 60 * 1000);
+    const end = new Date();
+
+    const result = calculateBusinessMinutes(start, end, {
+      timezone: "UTC",
+      startHour: 9,
+      endHour: 17,
+      workingDays: [1, 2, 3, 4, 5],
+      holidays: [],
+    });
+
+    expect(result).toBe(180);
+  });
+
+  it("should exclude configured holidays from business hours", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-11T16:00:00.000Z"));
+
+    const start = new Date();
+    vi.advanceTimersByTime(91 * 60 * 60 * 1000);
+    const end = new Date();
+
+    const result = calculateBusinessMinutes(start, end, {
+      timezone: "UTC",
+      startHour: 9,
+      endHour: 17,
+      workingDays: [1, 2, 3, 4, 5],
+      holidays: ["2026-12-14"],
+    });
+
+    expect(result).toBe(180);
+  });
+
+  it("should start SLA from the next working day when ticket is raised after business hours", () => {
+    const start = new Date("2026-12-11T18:00:00.000Z");
+
+    const result = calculateBusinessDueDate(start, 60, {
+      timezone: "UTC",
+      startHour: 9,
+      endHour: 17,
+      workingDays: [1, 2, 3, 4, 5],
+      holidays: [],
+    });
+
+    expect(result.toISOString()).toBe("2026-12-14T10:00:00.000Z");
+  });
+
+  it("should exclude warehouse shutdown time from business minutes", () => {
+    const start = new Date("2026-12-14T11:00:00.000Z");
+    const end = new Date("2026-12-14T14:00:00.000Z");
+
+    const result = calculateBusinessMinutes(start, end, {
+      timezone: "UTC",
+      startHour: 9,
+      endHour: 17,
+      workingDays: [1, 2, 3, 4, 5],
+      holidays: [],
+      shutdownWindows: [
+        {
+          dayOfWeek: 1,
+          startMinute: 12 * 60,
+          endMinute: 13 * 60,
+        },
+      ],
+    });
+
+    expect(result).toBe(120);
+  });
+
+  it("should start SLA when warehouse reopens if ticket is raised during shutdown", () => {
+    const start = new Date("2026-12-14T12:30:00.000Z");
+
+    const result = calculateBusinessDueDate(start, 60, {
+      timezone: "UTC",
+      startHour: 9,
+      endHour: 17,
+      workingDays: [1, 2, 3, 4, 5],
+      holidays: [],
+      shutdownWindows: [
+        {
+          dayOfWeek: 1,
+          startMinute: 12 * 60,
+          endMinute: 13 * 60,
+        },
+      ],
+    });
+
+    expect(result.toISOString()).toBe("2026-12-14T14:00:00.000Z");
+  });
+
+  it("should subtract overlapping shutdown windows only once", () => {
+    const result = calculateBusinessMinutes(new Date("2026-12-14T11:00:00.000Z"), new Date("2026-12-14T15:00:00.000Z"), {
+      timezone: "UTC", startHour: 9, endHour: 17, workingDays: [1, 2, 3, 4, 5], holidays: [],
+      shutdownWindows: [
+        { dayOfWeek: 1, startMinute: 12 * 60, endMinute: 13 * 60 + 30 },
+        { dayOfWeek: 1, startMinute: 13 * 60, endMinute: 14 * 60 },
+      ],
+    });
+    expect(result).toBe(120);
+  });
+
+  it("should exclude an overnight shutdown continuation on the next day", () => {
+    const result = calculateBusinessMinutes(new Date("2026-12-15T09:00:00.000Z"), new Date("2026-12-15T12:00:00.000Z"), {
+      timezone: "UTC", startHour: 9, endHour: 17, workingDays: [1, 2, 3, 4, 5], holidays: [],
+      shutdownWindows: [{ dayOfWeek: 1, startMinute: 22 * 60, endMinute: 10 * 60 }],
+    });
+    expect(result).toBe(120);
+  });
+
+  it("should apply the property timezone across daylight-saving transitions", () => {
+    const result = calculateBusinessMinutes(new Date("2026-03-06T19:00:00.000Z"), new Date("2026-03-09T15:00:00.000Z"), {
+      timezone: "America/New_York", startHour: 9, endHour: 17, workingDays: [1, 2, 3, 4, 5], holidays: [],
+    });
+    expect(result).toBe(300);
+  });
+
+  it("should support minute-precision business hours from stored property configuration", () => {
+    const result = calculateBusinessMinutes(new Date("2026-12-14T09:30:00.000Z"), new Date("2026-12-14T12:00:00.000Z"), {
+      timezone: "UTC", startMinute: 9 * 60 + 15, endMinute: 12 * 60, workingDays: [1], holidays: [],
+    });
+    expect(result).toBe(150);
+  });
+});

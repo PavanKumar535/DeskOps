@@ -9,6 +9,7 @@ import "./App.css";
 import "./premium.css";
 
 function App() {
+  const [theme, setTheme] = useState<"light" | "dark">(() => localStorage.getItem("deskops_theme") === "light" ? "light" : "dark");
   const [token, setToken] = useState<string | null>(() =>
     localStorage.getItem("deskops_token")
   );
@@ -25,6 +26,11 @@ function App() {
   });
 
   const validatedTokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("deskops_theme", theme);
+  }, [theme]);
 
   const clearSession = useCallback(() => {
     validatedTokenRef.current = null;
@@ -183,7 +189,7 @@ function App() {
   return (
     <ErrorBoundary>
       <div className={`app-layout ${user ? "workspace-layout" : "login-layout"}`}>
-        {user && <Navbar user={user} health={health} onLogout={handleLogout} />}
+        {user && <Navbar user={user} health={health} onLogout={handleLogout} theme={theme} onToggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")} />}
 
         <main className="main-content">
           {!token ? (

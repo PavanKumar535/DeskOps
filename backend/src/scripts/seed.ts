@@ -73,7 +73,11 @@ export async function seedDatabase() {
   }
 
   let unitA2 = await prisma.unit.findFirst({
-    where: { organisationId: orgA.id, propertyId: propA2.id, unitNumber: "201" },
+    where: {
+      organisationId: orgA.id,
+      propertyId: propA2.id,
+      unitNumber: "201",
+    },
   });
   if (!unitA2) {
     unitA2 = await prisma.unit.create({
@@ -195,7 +199,9 @@ export async function seedDatabase() {
         description: "Ticket created by Robert Resident",
       },
     });
-    console.log(`Created Org A sample ticket: "${ticketA.title}" (${ticketA.id})`);
+    console.log(
+      `Created Org A sample ticket: "${ticketA.title}" (${ticketA.id})`,
+    );
   }
 
   // ==========================================
@@ -350,8 +356,39 @@ export async function seedDatabase() {
         description: "Ticket created by Bella Resident",
       },
     });
-    console.log(`Created Org B sample ticket: "${ticketB.title}" (${ticketB.id})`);
+    console.log(
+      `Created Org B sample ticket: "${ticketB.title}" (${ticketB.id})`,
+    );
   }
+
+  // ==========================================
+  // 3. Seed Sample Holidays
+  // ==========================================
+
+  const sampleHolidays = [
+    {
+      date: new Date("2027-01-01T00:00:00.000Z"),
+      name: "Sample New Year Holiday",
+    },
+    {
+      date: new Date("2027-12-25T00:00:00.000Z"),
+      name: "Sample Christmas Holiday",
+    },
+  ];
+
+  for (const organisation of [orgA, orgB]) {
+    await prisma.holiday.createMany({
+      data: sampleHolidays.map((holiday) => ({
+        organisationId: organisation.id,
+        date: holiday.date,
+        name: holiday.name,
+        isSample: true,
+      })),
+      skipDuplicates: true,
+    });
+  }
+
+  console.log("Sample holidays seeded successfully.");
 
   console.log("Database seed completed successfully.");
 }

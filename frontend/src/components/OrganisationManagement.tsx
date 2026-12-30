@@ -48,6 +48,20 @@ function getInitials(name: string): string {
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
+function withDefaultCounts(organisation: OrganisationProfile): OrganisationProfile {
+  const counts = organisation.counts;
+  return {
+    ...organisation,
+    counts: {
+      users: counts?.users ?? 0,
+      properties: counts?.properties ?? 0,
+      units: counts?.units ?? 0,
+      tickets: counts?.tickets ?? 0,
+      teams: counts?.teams ?? 0,
+    },
+  };
+}
+
 function isValidHttpUrl(value: string): boolean {
   try {
     const parsed = new URL(value);
@@ -98,8 +112,9 @@ export const OrganisationManagement: React.FC<OrganisationManagementProps> = ({
     try {
       const res = await getOrganisation(token);
       if (res.success && res.data?.organisation) {
-        setOrganisation(res.data.organisation);
-        syncFormFromOrganisation(res.data.organisation);
+        const profile = withDefaultCounts(res.data.organisation);
+        setOrganisation(profile);
+        syncFormFromOrganisation(profile);
       } else {
         setLoadError(res.error || "Unable to load organisation profile.");
       }
@@ -118,8 +133,9 @@ export const OrganisationManagement: React.FC<OrganisationManagementProps> = ({
         const res = await getOrganisation(token);
         if (cancelled) return;
         if (res.success && res.data?.organisation) {
-          setOrganisation(res.data.organisation);
-          syncFormFromOrganisation(res.data.organisation);
+          const profile = withDefaultCounts(res.data.organisation);
+          setOrganisation(profile);
+          syncFormFromOrganisation(profile);
           setLoadError(null);
         } else {
           setLoadError(res.error || "Unable to load organisation profile.");
@@ -238,7 +254,7 @@ export const OrganisationManagement: React.FC<OrganisationManagementProps> = ({
     try {
       const res = await updateOrganisation(token, payload);
       if (res.success && res.data?.organisation) {
-        const updated = res.data.organisation;
+        const updated = withDefaultCounts(res.data.organisation);
         setOrganisation(updated);
         syncFormFromOrganisation(updated);
         setEditing(false);

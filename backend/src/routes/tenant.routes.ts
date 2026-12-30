@@ -17,6 +17,12 @@ import {
   revokeInvitation,
 } from "../controllers/organisation-admin.controller";
 import { getUserStoreId } from "../services/ticket.service";
+import * as businessCalendarController from "../controllers/businessCalendar.controller";
+import {
+  businessHoursSchema,
+  holidaySchema,
+  shutdownSchema,
+} from "../schemas/businessCalendar.schema";
 
 import {
   createTicketSchema,
@@ -48,6 +54,16 @@ router.patch(
   validateBody(updateOrganisationSchema),
   updateOrganisation
 );
+
+// Business calendar configuration (organisation administrators only).
+router.get("/business-calendar", requireOrganisationAdmin, businessCalendarController.getBusinessCalendar);
+router.put("/business-calendar/properties/:propertyId/hours", requireOrganisationAdmin, validateBody(businessHoursSchema), businessCalendarController.updateBusinessHours);
+router.post("/business-calendar/holidays", requireOrganisationAdmin, validateBody(holidaySchema), businessCalendarController.createHoliday);
+router.put("/business-calendar/holidays/:id", requireOrganisationAdmin, validateBody(holidaySchema), businessCalendarController.updateHoliday);
+router.delete("/business-calendar/holidays/:id", requireOrganisationAdmin, businessCalendarController.deleteHoliday);
+router.post("/business-calendar/properties/:propertyId/shutdowns", requireOrganisationAdmin, validateBody(shutdownSchema), businessCalendarController.createShutdown);
+router.put("/business-calendar/shutdowns/:id", requireOrganisationAdmin, validateBody(shutdownSchema), businessCalendarController.updateShutdown);
+router.delete("/business-calendar/shutdowns/:id", requireOrganisationAdmin, businessCalendarController.deleteShutdown);
 
 // Organisation administration. Every query is scoped to the authenticated tenant.
 router.get("/admin/users", requireOrganisationAdmin, listOrganisationUsers);

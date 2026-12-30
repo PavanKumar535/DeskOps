@@ -64,23 +64,25 @@ model Organisation {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  users          User[]
-  properties     Property[]
-  units          Unit[]
-  tickets        Ticket[]
-  ticketEvents   TicketEvent[]
-  comments       Comment[]
-  attachments    Attachment[]
-  watchers       TicketWatcher[]
-  inboundEmails  InboundEmail[]
-  auditLogs      AuditLog[]
+  users           User[]
+  properties      Property[]
+  units           Unit[]
+  tickets         Ticket[]
+  ticketEvents    TicketEvent[]
+  comments        Comment[]
+  attachments     Attachment[]
+  watchers        TicketWatcher[]
+  inboundEmails   InboundEmail[]
+  auditLogs       AuditLog[]
   idempotencyKeys IdempotencyKey[]
-  clientRules    ClientRule[]
-  skills         TechnicianSkill[]
-  coverage       TechnicianPropertyCoverage[]
-  invitations    UserInvitation[]
-  teams          Team[]
-  teamMembers    TeamMember[]
+  clientRules     ClientRule[]
+  skills          TechnicianSkill[]
+  coverage        TechnicianPropertyCoverage[]
+  invitations     UserInvitation[]
+  holidays        Holiday[]
+  shutdownWindows ShutdownWindow[]
+  teams           Team[]
+  teamMembers     TeamMember[]
 }
 
 model User {
@@ -102,8 +104,8 @@ model User {
 
   technicianSkills    TechnicianSkill[]
   propertyCoverage    TechnicianPropertyCoverage[]
-  createdTickets      Ticket[] @relation("TicketCreator")
-  assignedTickets     Ticket[] @relation("AssignedTechnician")
+  createdTickets      Ticket[]                     @relation("TicketCreator")
+  assignedTickets     Ticket[]                     @relation("AssignedTechnician")
   comments            Comment[]
   ticketEvents        TicketEvent[]
   watchedTickets      TicketWatcher[]
@@ -135,20 +137,26 @@ model UserInvitation {
   unit         Unit?        @relation(fields: [unitId, organisationId], references: [id, organisationId])
 
   @@index([organisationId, email, expiresAt])
+  @@index([organisationId, revokedAt, createdAt])
 }
 
 model Property {
-  id             String   @id @default(uuid())
-  name           String
-  address        String
-  organisationId String
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id                  String   @id @default(uuid())
+  name                String
+  address             String
+  organisationId      String
+  timezone            String   @default("UTC")
+  businessStartMinute Int?
+  businessEndMinute   Int?
+  workingDays         Int[]
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  units        Unit[]
-  tickets      Ticket[]
+  organisation       Organisation                 @relation(fields: [organisationId], references: [id])
+  units              Unit[]
+  tickets            Ticket[]
   technicianCoverage TechnicianPropertyCoverage[]
+  shutdownWindows    ShutdownWindow[]
 
   @@unique([id, organisationId])
   @@index([organisationId])
@@ -162,8 +170,8 @@ model Unit {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  property     Property @relation(fields: [propertyId, organisationId], references: [id, organisationId])
+  organisation Organisation     @relation(fields: [organisationId], references: [id])
+  property     Property         @relation(fields: [propertyId, organisationId], references: [id, organisationId])
   residents    User[]
   tickets      Ticket[]
   invitations  UserInvitation[]
@@ -181,7 +189,7 @@ model TechnicianSkill {
   createdAt      DateTime @default(now())
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
-  technician   User @relation(fields: [technicianId, organisationId], references: [id, organisationId])
+  technician   User         @relation(fields: [technicianId, organisationId], references: [id, organisationId])
 
   @@unique([technicianId, skillName])
   @@index([organisationId])
@@ -195,8 +203,8 @@ model TechnicianPropertyCoverage {
   createdAt      DateTime @default(now())
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
-  technician   User @relation(fields: [technicianId, organisationId], references: [id, organisationId])
-  property     Property @relation(fields: [propertyId, organisationId], references: [id, organisationId])
+  technician   User         @relation(fields: [technicianId, organisationId], references: [id, organisationId])
+  property     Property     @relation(fields: [propertyId, organisationId], references: [id, organisationId])
 
   @@unique([technicianId, propertyId])
   @@index([organisationId])
@@ -242,19 +250,19 @@ model TeamMember {
 }
 
 model Ticket {
-  id             String         @id @default(uuid())
-  organisationId String
-  title          String
-  description    String
-  status         TicketStatus   @default(NEW)
-  priority       TicketPriority @default(MEDIUM)
-  category       String?
-  propertyId     String
-  unitId         String
-  createdById    String
-  assignedToId   String?
-  teamId         String?
-  replyToken     String         @default(uuid())
+  id               String         @id @default(uuid())
+  organisationId   String
+  title            String
+  description      String
+  status           TicketStatus   @default(NEW)
+  priority         TicketPriority @default(MEDIUM)
+  category         String?
+  propertyId       String
+  unitId           String
+  createdById      String
+  assignedToId     String?
+  teamId           String?
+  replyToken       String         @default(uuid())
   mergedIntoId     String?
   resolvedAt       DateTime?
   closedAt         DateTime?
@@ -269,11 +277,11 @@ model Ticket {
   updatedAt        DateTime       @updatedAt
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
-  property     Property @relation(fields: [propertyId, organisationId], references: [id, organisationId])
-  unit         Unit @relation(fields: [unitId, organisationId], references: [id, organisationId])
-  creator      User @relation("TicketCreator", fields: [createdById, organisationId], references: [id, organisationId])
-  assignedTo   User? @relation("AssignedTechnician", fields: [assignedToId, organisationId], references: [id, organisationId])
-  team         Team? @relation(fields: [teamId, organisationId], references: [id, organisationId])
+  property     Property     @relation(fields: [propertyId, organisationId], references: [id, organisationId])
+  unit         Unit         @relation(fields: [unitId, organisationId], references: [id, organisationId])
+  creator      User         @relation("TicketCreator", fields: [createdById, organisationId], references: [id, organisationId])
+  assignedTo   User?        @relation("AssignedTechnician", fields: [assignedToId, organisationId], references: [id, organisationId])
+  team         Team?        @relation(fields: [teamId, organisationId], references: [id, organisationId])
 
   events      TicketEvent[]
   comments    Comment[]
@@ -294,7 +302,7 @@ model Ticket {
 }
 
 model TicketEvent {
-  id             String       @id @default(uuid())
+  id             String        @id @default(uuid())
   organisationId String
   ticketId       String
   actorId        String?
@@ -303,28 +311,28 @@ model TicketEvent {
   newStatus      TicketStatus?
   description    String?
   metadata       Json?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime      @default(now())
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
-  ticket       Ticket @relation(fields: [ticketId, organisationId], references: [id, organisationId])
-  actor        User? @relation(fields: [actorId, organisationId], references: [id, organisationId])
+  ticket       Ticket       @relation(fields: [ticketId, organisationId], references: [id, organisationId])
+  actor        User?        @relation(fields: [actorId, organisationId], references: [id, organisationId])
 
   @@index([organisationId, ticketId, createdAt])
 }
 
 model Comment {
-  id             String           @id @default(uuid())
+  id             String            @id @default(uuid())
   organisationId String
   ticketId       String
   authorId       String
   message        String
   visibility     CommentVisibility @default(PUBLIC)
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
-  ticket       Ticket @relation(fields: [ticketId, organisationId], references: [id, organisationId])
-  author       User @relation(fields: [authorId, organisationId], references: [id, organisationId])
+  ticket       Ticket       @relation(fields: [ticketId, organisationId], references: [id, organisationId])
+  author       User         @relation(fields: [authorId, organisationId], references: [id, organisationId])
 
   @@index([organisationId, ticketId, createdAt])
 }
@@ -343,8 +351,8 @@ model Attachment {
   createdAt      DateTime         @default(now())
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
-  ticket       Ticket @relation(fields: [ticketId, organisationId], references: [id, organisationId])
-  uploadedBy   User @relation(fields: [uploadedById, organisationId], references: [id, organisationId])
+  ticket       Ticket       @relation(fields: [ticketId, organisationId], references: [id, organisationId])
+  uploadedBy   User         @relation(fields: [uploadedById, organisationId], references: [id, organisationId])
 
   @@index([organisationId, ticketId])
 }
@@ -357,8 +365,8 @@ model TicketWatcher {
   createdAt      DateTime @default(now())
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
-  ticket       Ticket @relation(fields: [ticketId, organisationId], references: [id, organisationId])
-  user         User @relation(fields: [userId, organisationId], references: [id, organisationId])
+  ticket       Ticket       @relation(fields: [ticketId, organisationId], references: [id, organisationId])
+  user         User         @relation(fields: [userId, organisationId], references: [id, organisationId])
 
   @@unique([ticketId, userId])
   @@index([organisationId])
@@ -376,7 +384,7 @@ model InboundEmail {
   receivedAt        DateTime @default(now())
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
-  ticket       Ticket? @relation(fields: [ticketId, organisationId], references: [id, organisationId])
+  ticket       Ticket?      @relation(fields: [ticketId, organisationId], references: [id, organisationId])
 
   @@unique([organisationId, providerMessageId])
   @@index([organisationId, replyToken])
@@ -394,18 +402,18 @@ model AuditLog {
   createdAt      DateTime @default(now())
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
-  actor        User? @relation(fields: [actorId, organisationId], references: [id, organisationId])
+  actor        User?        @relation(fields: [actorId, organisationId], references: [id, organisationId])
 
   @@index([organisationId, entityType, entityId])
   @@index([organisationId, createdAt])
 }
 
 model IdempotencyKey {
-  id             String   @id @default(uuid())
+  id             String    @id @default(uuid())
   organisationId String
   key            String
   response       Json?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime  @default(now())
   expiresAt      DateTime?
 
   organisation Organisation @relation(fields: [organisationId], references: [id])
@@ -419,7 +427,7 @@ model ClientRule {
   ruleKey        String
   name           String
   description    String?
-  configuration Json?
+  configuration  Json?
   enabled        Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -427,4 +435,34 @@ model ClientRule {
   organisation Organisation @relation(fields: [organisationId], references: [id])
 
   @@unique([organisationId, ruleKey])
+}
+
+model Holiday {
+  id             String   @id @default(uuid())
+  organisationId String
+  date           DateTime @db.Date
+  name           String
+  isSample       Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+
+  @@unique([organisationId, date])
+  @@index([organisationId, date])
+}
+
+model ShutdownWindow {
+  id             String   @id @default(uuid())
+  organisationId String
+  propertyId     String
+  dayOfWeek      Int
+  startMinute    Int
+  endMinute      Int
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  property     Property     @relation(fields: [propertyId, organisationId], references: [id, organisationId])
+
+  @@index([organisationId, propertyId, dayOfWeek])
 }
