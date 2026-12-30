@@ -1,10 +1,7 @@
 import prisma from "../lib/prisma";
 import { hashPassword } from "../utils/password";
-import {
-  UserRole,
-  TicketStatus,
-  TicketPriority,
-} from "../generated/prisma/enums";
+import { UserRole, TicketStatus, TicketPriority } from "../generated/prisma/enums";
+import { calculateSlaDeadline } from "../services/sla-duration";
 
 export async function seedDatabase() {
   console.log("Starting DeskOps database seed...");
@@ -21,7 +18,14 @@ export async function seedDatabase() {
   if (!orgA) {
     orgA = await prisma.organisation.create({
       data: {
+        code: "ORG-ACME-0001",
         name: "Acme Facilities Management",
+        description: "Multi-site commercial and residential facilities operations.",
+        contactEmail: "operations@acme.com",
+        contactPhone: "+1 (415) 555-0140",
+        address: "100 Market St, San Francisco, CA",
+        website: "https://acme-facilities.example.com",
+        timezone: "America/Los_Angeles",
       },
     });
     console.log(`Created Organisation A: ${orgA.name} (${orgA.id})`);
@@ -168,6 +172,7 @@ export async function seedDatabase() {
     where: { title: "Leaking faucet in bathroom", organisationId: orgA.id },
   });
   if (!ticketA) {
+    const slaStartedAt = new Date();
     ticketA = await prisma.ticket.create({
       data: {
         title: "Leaking faucet in bathroom",
@@ -179,6 +184,9 @@ export async function seedDatabase() {
         propertyId: propA.id,
         unitId: unitA.id,
         createdById: residentA.id,
+        slaStartedAt,
+        slaDeadline: calculateSlaDeadline(slaStartedAt, TicketPriority.MEDIUM),
+        slaVersion: 1,
       },
     });
     await prisma.ticketEvent.create({
@@ -206,7 +214,14 @@ export async function seedDatabase() {
   if (!orgB) {
     orgB = await prisma.organisation.create({
       data: {
+        code: "ORG-APEX-0001",
         name: "Apex Property Holdings",
+        description: "Commercial property portfolio and preventive maintenance.",
+        contactEmail: "support@apex.com",
+        contactPhone: "+1 (212) 555-0185",
+        address: "200 Grand Ave, New York, NY",
+        website: "https://apex-properties.example.com",
+        timezone: "America/New_York",
       },
     });
     console.log(`Created Organisation B: ${orgB.name} (${orgB.id})`);
@@ -314,6 +329,7 @@ export async function seedDatabase() {
     where: { title: "HVAC cooling failure", organisationId: orgB.id },
   });
   if (!ticketB) {
+    const slaStartedAt = new Date();
     ticketB = await prisma.ticket.create({
       data: {
         title: "HVAC cooling failure",
@@ -325,6 +341,9 @@ export async function seedDatabase() {
         propertyId: propB.id,
         unitId: unitB.id,
         createdById: residentB.id,
+        slaStartedAt,
+        slaDeadline: calculateSlaDeadline(slaStartedAt, TicketPriority.HIGH),
+        slaVersion: 1,
       },
     });
     await prisma.ticketEvent.create({

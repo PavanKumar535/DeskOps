@@ -124,12 +124,13 @@ export async function assignTicketController(
     }
 
     const id = getParamId(req);
-    const { technicianId } = req.body;
+    const strategy =
+      req.body.strategy ?? (req.body.technicianId ? "MANUAL" : undefined);
 
     const ticket = await ticketService.assignTicket(
       id,
       req.tenantId,
-      technicianId,
+      req.body,
       req.user,
     );
 
@@ -139,7 +140,18 @@ export async function assignTicketController(
 
     emitTicketChanged(req.tenantId, ticket.id, "assigned");
 
-    return sendSuccess(res, { ticket }, "Ticket assigned successfully");
+    return sendSuccess(
+      res,
+      {
+        ticket,
+        assignment: {
+          strategy,
+          teamId: ticket.teamId ?? null,
+          technicianId: ticket.assignedToId,
+        },
+      },
+      "Ticket assigned successfully",
+    );
   } catch (err: any) {
     if (err.statusCode) {
       return sendError(res, err.message, err.statusCode);
@@ -407,6 +419,36 @@ export async function createTicketCommentController(
     );
 
     return sendSuccess(res, { comment }, "Comment added successfully", 201);
+  } catch (err: any) {
+    if (err.statusCode) {
+      return sendError(res, err.message, err.statusCode);
+    }
+    next(err);
+  }
+}
+
+// 14. Update ticket SLA deadline
+export async function updateTicketSlaController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    if (!req.user || !req.tenantId) {
+      return sendError(res, "Authentication required", 401);
+    }
+
+    const id = getParamId(req);
+    const ticket = await ticketService.updateTicketSlaDeadline(
+      id,
+      req.tenantId,
+      req.user,
+      req.body.slaDeadline,
+    );
+
+    emitTicketChanged(req.tenantId, ticket.id, "sla_updated", "staff");
+
+    return sendSuccess(res, { ticket }, "Ticket SLA deadline updated successfully");
   } catch (err: any) {
     if (err.statusCode) {
       return sendError(res, err.message, err.statusCode);

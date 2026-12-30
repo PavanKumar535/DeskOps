@@ -9,9 +9,15 @@ import {
   TicketStatus,
   TicketPriority,
   UserRole,
+  AssignmentStrategy,
 } from "../generated/prisma/enums";
 import { AuthenticatedUser } from "../types/express";
-import { CreateTicketInput } from "../schemas/ticket.schema";
+import { AssignTicketInput, CreateTicketInput } from "../schemas/ticket.schema";
+import {
+  calculateSlaDeadline,
+  syncTicketSlaJobs,
+} from "./sla.service";
+import { lockAndSelectTeamTechnician } from "./assignment.service";
 
 export interface ServiceError extends Error {
   statusCode: number;
@@ -98,7 +104,23 @@ export async function createTicket(
   input: CreateTicketInput
 ) {
   assertRole(actor, [UserRole.RESIDENT, UserRole.STAFF, UserRole.ORG_ADMIN], "create tickets");
-  return prisma.$transaction(async (tx) => {
+
+  const requestedStrategy = input.assignmentStrategy as AssignmentStrategy | undefined;
+  const isAutoAssignOnCreate =
+    requestedStrategy === AssignmentStrategy.ROUND_ROBIN ||
+    requestedStrategy === AssignmentStrategy.LEAST_LOADED;
+
+  if (isAutoAssignOnCreate) {
+    assertRole(actor, ALL_TICKET_MANAGERS, "assign technicians");
+    if (!input.teamId) {
+      throw createServiceError(
+        "teamId is required when automatic assignmentStrategy is specified",
+        400
+      );
+    }
+  }
+
+  const createdTicket = await prisma.$transaction(async (tx) => {
     const property = await tx.property.findFirst({
       where: { id: input.propertyId, organisationId },
     });
@@ -133,8 +155,49 @@ export async function createTicket(
       throw createServiceError("Residents can only create tickets for their own unit", 403);
     }
 
+    let validatedTeamId: string | null = null;
+    let selectedTechnician: {
+      technicianId: string;
+      name: string;
+      email: string;
+    } | null = null;
+    let activeTicketCount: number | undefined;
+
+    if (input.teamId) {
+      if (isAutoAssignOnCreate) {
+        const selection = await lockAndSelectTeamTechnician(
+          tx,
+          organisationId,
+          input.teamId,
+          requestedStrategy as "ROUND_ROBIN" | "LEAST_LOADED"
+        );
+        validatedTeamId = selection.team.id;
+        selectedTechnician = selection.selected;
+        activeTicketCount = selection.activeTicketCount;
+      } else {
+        const team = await tx.team.findUnique({
+          where: {
+            id_organisationId: { id: input.teamId, organisationId },
+          },
+          select: { id: true, isActive: true },
+        });
+        if (!team) {
+          throw createServiceError("Team not found in this organisation", 404);
+        }
+        if (!team.isActive) {
+          throw createServiceError("Selected team is inactive", 400);
+        }
+        validatedTeamId = team.id;
+      }
+    }
+
     const priority =
       (input.priority as TicketPriority) || TicketPriority.MEDIUM;
+    const now = new Date();
+    const slaDeadline = calculateSlaDeadline(now, priority);
+    const initialStatus = selectedTechnician
+      ? TicketStatus.ASSIGNED
+      : TicketStatus.NEW;
 
     const ticket = await tx.ticket.create({
       data: {
@@ -142,16 +205,27 @@ export async function createTicket(
         description: input.description,
         priority,
         category: input.category || "General",
-        status: TicketStatus.NEW,
+        status: initialStatus,
         organisationId,
         propertyId: input.propertyId,
         unitId: input.unitId,
+        teamId: validatedTeamId,
+        assignedToId: selectedTechnician?.technicianId ?? null,
         createdById: actor.id,
+        slaStartedAt: now,
+        slaDeadline,
+        slaVersion: 1,
       },
       include: {
         property: true,
         unit: true,
+        team: {
+          select: { id: true, name: true },
+        },
         creator: {
+          select: { id: true, name: true, email: true, role: true },
+        },
+        assignedTo: {
           select: { id: true, name: true, email: true, role: true },
         },
       },
@@ -165,11 +239,56 @@ export async function createTicket(
         eventType: "TICKET_CREATED",
         newStatus: TicketStatus.NEW,
         description: `Ticket created by ${actor.name} (${actor.email})`,
+        metadata: {
+          slaDeadline: slaDeadline.toISOString(),
+          slaVersion: 1,
+          ...(validatedTeamId ? { teamId: validatedTeamId } : {}),
+        },
       },
     });
 
+    if (selectedTechnician && requestedStrategy) {
+      await tx.ticketEvent.create({
+        data: {
+          organisationId,
+          ticketId: ticket.id,
+          actorId: actor.id,
+          eventType: "TICKET_ASSIGNED",
+          previousStatus: TicketStatus.NEW,
+          newStatus: TicketStatus.ASSIGNED,
+          description: `Ticket auto-assigned (${requestedStrategy}) to ${selectedTechnician.name} (${selectedTechnician.email})`,
+          metadata: {
+            strategy: requestedStrategy,
+            teamId: validatedTeamId,
+            technicianId: selectedTechnician.technicianId,
+            ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organisationId,
+          actorId: actor.id,
+          action: "TICKET_AUTO_ASSIGNED",
+          entityType: "Ticket",
+          entityId: ticket.id,
+          newValues: {
+            strategy: requestedStrategy,
+            teamId: validatedTeamId,
+            assignedToId: selectedTechnician.technicianId,
+            ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
+          },
+        },
+      });
+    }
+
     return ticket;
   });
+
+  await syncTicketSlaJobs(createdTicket);
+
+  return createdTicket;
 }
 
 /**
@@ -207,6 +326,9 @@ export async function getTickets(
       unit: {
         select: { id: true, unitNumber: true },
       },
+      team: {
+        select: { id: true, name: true },
+      },
       creator: {
         select: { id: true, name: true, email: true, role: true },
       },
@@ -237,6 +359,9 @@ export async function getTicketById(
     include: {
       property: true,
       unit: true,
+      team: {
+        select: { id: true, name: true },
+      },
       creator: {
         select: { id: true, name: true, email: true, role: true },
       },
@@ -299,7 +424,7 @@ export async function triageTicket(
   data?: { priority?: string; category?: string }
 ) {
   assertRole(actor, ALL_TICKET_MANAGERS, "triage tickets");
-  return prisma.$transaction(async (tx) => {
+  const { updated, previousSlaVersion, slaChanged } = await prisma.$transaction(async (tx) => {
     const ticket = await tx.ticket.findFirst({
       where: { id: ticketId, organisationId },
     });
@@ -325,12 +450,31 @@ export async function triageTicket(
       updateData.assignedToId = null;
     }
 
+    let priorityChanged = false;
     if (data?.priority) {
       updateData.priority = data.priority as TicketPriority;
+      priorityChanged = data.priority !== ticket.priority;
     }
 
     if (data?.category) {
       updateData.category = data.category;
+    }
+
+    const shouldUpdateSla =
+      priorityChanged ||
+      !ticket.slaDeadline ||
+      ticket.status === TicketStatus.REOPENED;
+    if (shouldUpdateSla) {
+      const effectivePriority = (updateData.priority ?? ticket.priority) as TicketPriority;
+      const slaStartedAt =
+        ticket.status === TicketStatus.REOPENED
+          ? new Date()
+          : (ticket.slaStartedAt ?? ticket.createdAt);
+      updateData.slaStartedAt = slaStartedAt;
+      updateData.slaDeadline = calculateSlaDeadline(slaStartedAt, effectivePriority);
+      updateData.slaWarningSentAt = null;
+      updateData.slaEscalatedAt = null;
+      updateData.slaVersion = ticket.slaVersion + 1;
     }
 
     const changed = await tx.ticket.updateMany({
@@ -339,13 +483,14 @@ export async function triageTicket(
         organisationId,
         status: ticket.status,
         assignedToId: ticket.assignedToId,
+        slaVersion: ticket.slaVersion,
       },
       data: updateData,
     });
     if (!changed.count) {
       throw createServiceError("Ticket changed while triaging. Refresh and try again.", 409);
     }
-    const updated = await tx.ticket.findUniqueOrThrow({
+    const updatedTicket = await tx.ticket.findUniqueOrThrow({
       where: { id_organisationId: { id: ticketId, organisationId } },
       include: { property: true, unit: true, creator: true, assignedTo: true },
     });
@@ -362,8 +507,18 @@ export async function triageTicket(
       },
     });
 
-    return updated;
+    return {
+      updated: updatedTicket,
+      previousSlaVersion: ticket.slaVersion,
+      slaChanged: shouldUpdateSla,
+    };
   });
+
+  if (slaChanged) {
+    await syncTicketSlaJobs(updated, { previousSlaVersion });
+  }
+
+  return updated;
 }
 
 /**
@@ -373,10 +528,30 @@ export async function triageTicket(
 export async function assignTicket(
   ticketId: string,
   organisationId: string,
-  technicianId: string,
+  assignmentInput: string | AssignTicketInput,
   actor: AuthenticatedUser
 ) {
   assertRole(actor, ALL_TICKET_MANAGERS, "assign technicians");
+
+  const normalizedInput: AssignTicketInput =
+    typeof assignmentInput === "string"
+      ? { technicianId: assignmentInput, strategy: "MANUAL" }
+      : assignmentInput;
+
+  const strategy: AssignmentStrategy =
+    (normalizedInput.strategy as AssignmentStrategy | undefined) ??
+    (normalizedInput.technicianId
+      ? AssignmentStrategy.MANUAL
+      : ("" as AssignmentStrategy));
+
+  if (
+    strategy !== AssignmentStrategy.MANUAL &&
+    strategy !== AssignmentStrategy.ROUND_ROBIN &&
+    strategy !== AssignmentStrategy.LEAST_LOADED
+  ) {
+    throw createServiceError("Invalid assignment strategy", 400);
+  }
+
   return prisma.$transaction(async (tx) => {
     // Check tenant-scoped ticket existence first to avoid leaking technician details.
     const ticket = await tx.ticket.findFirst({
@@ -389,31 +564,7 @@ export async function assignTicket(
 
     await assertStoreAccess(ticket, actor, organisationId);
 
-    const technician = await tx.user.findUnique({
-      where: {
-        id_organisationId: {
-          id: technicianId,
-          organisationId,
-        },
-      },
-    });
-
-    if (!technician || technician.role !== UserRole.TECHNICIAN) {
-      throw createServiceError(
-        "Technician not found in this organisation",
-        404
-      );
-    }
-
     const isReassignment = ticket.assignedToId !== null;
-
-    // Treat a duplicate assignment to the current technician as a conflict,
-    // rather than recording it as a successful reassignment. This also makes
-    // parallel retries of the same initial assignment idempotently conflict.
-    if (ticket.assignedToId === technicianId) {
-      throw createServiceError("Ticket is already assigned to this technician.", 409);
-    }
-
     const canAssign = ticket.status === TicketStatus.TRIAGED && !isReassignment;
     const reassignableStatuses: TicketStatus[] = [
       TicketStatus.ASSIGNED,
@@ -429,15 +580,133 @@ export async function assignTicket(
       );
     }
 
+    if (
+      ticket.teamId &&
+      normalizedInput.teamId &&
+      ticket.teamId !== normalizedInput.teamId
+    ) {
+      throw createServiceError(
+        "Cross-team assignment is not allowed: ticket belongs to another team",
+        400
+      );
+    }
+
+    const effectiveTeamId = ticket.teamId ?? normalizedInput.teamId ?? null;
+
+    let selectedTechnicianId: string;
+    let selectedTechnicianName: string;
+    let selectedTechnicianEmail: string;
+    let activeTicketCount: number | undefined;
+
+    if (strategy === AssignmentStrategy.MANUAL) {
+      const technicianId = normalizedInput.technicianId;
+      if (!technicianId) {
+        throw createServiceError("technicianId is required for MANUAL assignment", 400);
+      }
+
+      // Treat a duplicate assignment to the current technician as a conflict,
+      // rather than recording it as a successful reassignment. This also makes
+      // parallel retries of the same initial assignment idempotently conflict.
+      if (ticket.assignedToId === technicianId) {
+        throw createServiceError("Ticket is already assigned to this technician.", 409);
+      }
+
+      const technician = await tx.user.findUnique({
+        where: {
+          id_organisationId: {
+            id: technicianId,
+            organisationId,
+          },
+        },
+      });
+
+      if (!technician || technician.role !== UserRole.TECHNICIAN) {
+        throw createServiceError(
+          "Technician not found in this organisation",
+          404
+        );
+      }
+
+      if (technician.isActive === false || technician.isAvailable === false) {
+        throw createServiceError(
+          "Technician is inactive or unavailable",
+          400
+        );
+      }
+
+      if (effectiveTeamId) {
+        const team = await tx.team.findUnique({
+          where: {
+            id_organisationId: { id: effectiveTeamId, organisationId },
+          },
+          select: { id: true, isActive: true },
+        });
+
+        if (!team) {
+          throw createServiceError("Team not found in this organisation", 404);
+        }
+
+        if (!team.isActive) {
+          throw createServiceError("Selected team is inactive", 400);
+        }
+
+        const membership = await tx.teamMember.findFirst({
+          where: {
+            organisationId,
+            teamId: effectiveTeamId,
+            technicianId,
+            isActive: true,
+          },
+        });
+
+        if (!membership) {
+          throw createServiceError(
+            "Cross-team assignment is not allowed: technician is not an active member of the selected team",
+            400
+          );
+        }
+      }
+
+      selectedTechnicianId = technician.id;
+      selectedTechnicianName = technician.name;
+      selectedTechnicianEmail = technician.email;
+    } else {
+      if (!effectiveTeamId) {
+        throw createServiceError(
+          "Team ID is required for automatic assignment",
+          400
+        );
+      }
+
+      const selection = await lockAndSelectTeamTechnician(
+        tx,
+        organisationId,
+        effectiveTeamId,
+        strategy as "ROUND_ROBIN" | "LEAST_LOADED",
+        {
+          excludeTechnicianId: isReassignment
+            ? (ticket.assignedToId ?? undefined)
+            : undefined,
+        }
+      );
+
+      selectedTechnicianId = selection.selected.technicianId;
+      selectedTechnicianName = selection.selected.name;
+      selectedTechnicianEmail = selection.selected.email;
+      activeTicketCount = selection.activeTicketCount;
+    }
+
     const result = await tx.ticket.updateMany({
       where: {
         id: ticketId,
         organisationId,
         status: ticket.status,
         assignedToId: ticket.assignedToId,
+        teamId: ticket.teamId,
       },
       data: {
-        assignedToId: technicianId,
+        assignedToId: selectedTechnicianId,
+        ...(effectiveTeamId ? { teamId: effectiveTeamId } : {}),
         ...(canAssign ? { status: TicketStatus.ASSIGNED } : {}),
       },
     });
@@ -463,8 +732,36 @@ export async function assignTicket(
         previousStatus: ticket.status,
         newStatus: canAssign ? TicketStatus.ASSIGNED : ticket.status,
         description: isReassignment
-          ? `Ticket reassigned from ${ticket.assignedToId} to ${technician.name} (${technician.email})`
-          : `Ticket assigned to ${technician.name} (${technician.email})`,
+          ? `Ticket reassigned (${strategy}) from ${ticket.assignedToId} to ${selectedTechnicianName} (${selectedTechnicianEmail})`
+          : `Ticket assigned (${strategy}) to ${selectedTechnicianName} (${selectedTechnicianEmail})`,
+        metadata: {
+          strategy,
+          teamId: effectiveTeamId,
+          technicianId: selectedTechnicianId,
+          ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
+        },
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        organisationId,
+        actorId: actor.id,
+        action: isReassignment ? "TICKET_REASSIGNED" : "TICKET_ASSIGNED",
+        entityType: "Ticket",
+        entityId: ticketId,
+        oldValues: {
+          assignedToId: ticket.assignedToId,
+          teamId: ticket.teamId,
+          status: ticket.status,
+        },
+        newValues: {
+          assignedToId: selectedTechnicianId,
+          teamId: effectiveTeamId,
+          status: canAssign ? TicketStatus.ASSIGNED : ticket.status,
+          strategy,
+          ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
+        },
       },
     });
 
@@ -473,6 +770,9 @@ export async function assignTicket(
       include: {
         property: true,
         unit: true,
+        team: {
+          select: { id: true, name: true },
+        },
         creator: true,
         assignedTo: true,
       },
@@ -489,7 +789,7 @@ export async function resolveTicket(
   actor: AuthenticatedUser,
   resolutionNotes?: string
 ) {
-  return prisma.$transaction(async (tx) => {
+  const { updated, previousSlaVersion } = await prisma.$transaction(async (tx) => {
     const ticket = await tx.ticket.findFirst({
       where: { id: ticketId, organisationId },
     });
@@ -519,11 +819,14 @@ export async function resolveTicket(
         organisationId,
         status: ticket.status,
         assignedToId: ticket.assignedToId,
+        slaVersion: ticket.slaVersion,
       },
       data: {
         status: TicketStatus.RESOLVED,
         resolvedAt: now,
         reopenUntil,
+        slaPausedAt: null,
+        slaVersion: ticket.slaVersion + 1,
       },
     });
 
@@ -531,7 +834,7 @@ export async function resolveTicket(
       throw createServiceError("Ticket changed while resolving. Refresh and try again.", 409);
     }
 
-    const updated = await tx.ticket.findUniqueOrThrow({
+    const updatedTicket = await tx.ticket.findUniqueOrThrow({
       where: { id_organisationId: { id: ticketId, organisationId } },
       include: { property: true, unit: true, creator: true, assignedTo: true },
     });
@@ -550,8 +853,18 @@ export async function resolveTicket(
       },
     });
 
-    return updated;
+    return {
+      updated: updatedTicket,
+      previousSlaVersion: ticket.slaVersion,
+    };
   });
+
+  await syncTicketSlaJobs(updated, {
+    cancelOnly: true,
+    previousSlaVersion,
+  });
+
+  return updated;
 }
 
 /**
@@ -574,7 +887,7 @@ export async function closeTicket(
     );
   }
 
-  return prisma.$transaction(async (tx) => {
+  const { updated, previousSlaVersion } = await prisma.$transaction(async (tx) => {
     const ticket = await tx.ticket.findFirst({
       where: { id: ticketId, organisationId },
     });
@@ -613,17 +926,20 @@ export async function closeTicket(
         organisationId,
         status: ticket.status,
         assignedToId: ticket.assignedToId,
+        slaVersion: ticket.slaVersion,
       },
       data: {
         status: TicketStatus.CLOSED,
         closedAt: now,
         reopenUntil,
+        slaPausedAt: null,
+        slaVersion: ticket.slaVersion + 1,
       },
     });
     if (!changed.count) {
       throw createServiceError("Ticket changed while closing. Refresh and try again.", 409);
     }
-    const updated = await tx.ticket.findUniqueOrThrow({
+    const updatedTicket = await tx.ticket.findUniqueOrThrow({
       where: { id_organisationId: { id: ticketId, organisationId } },
       include: { property: true, unit: true, creator: true, assignedTo: true },
     });
@@ -640,8 +956,18 @@ export async function closeTicket(
       },
     });
 
-    return updated;
+    return {
+      updated: updatedTicket,
+      previousSlaVersion: ticket.slaVersion,
+    };
   });
+
+  await syncTicketSlaJobs(updated, {
+    cancelOnly: true,
+    previousSlaVersion,
+  });
+
+  return updated;
 }
 
 /**
@@ -654,7 +980,7 @@ export async function reopenTicket(
   reason?: string
 ) {
   assertRole(actor, [UserRole.RESIDENT, ...STAFF_AND_ADMINS], "reopen tickets");
-  return prisma.$transaction(async (tx) => {
+  const { updated, previousSlaVersion } = await prisma.$transaction(async (tx) => {
     const ticket = await tx.ticket.findFirst({
       where: { id: ticketId, organisationId },
     });
@@ -667,6 +993,13 @@ export async function reopenTicket(
 
     if (actor.role === UserRole.RESIDENT && ticket.createdById !== actor.id) {
       throw createServiceError("Ticket not found", 404);
+    }
+
+    if (ticket.mergedIntoId) {
+      throw createServiceError(
+        "Merged duplicate tickets cannot be reopened.",
+        400
+      );
     }
 
     if (ticket.status !== TicketStatus.CLOSED) {
@@ -683,18 +1016,28 @@ export async function reopenTicket(
       );
     }
 
+    const now = new Date();
+    const newSlaDeadline = calculateSlaDeadline(now, ticket.priority);
+
     const changed = await tx.ticket.updateMany({
       where: {
         id: ticketId,
         organisationId,
         status: TicketStatus.CLOSED,
         assignedToId: ticket.assignedToId,
+        slaVersion: ticket.slaVersion,
       },
       data: {
         status: TicketStatus.TRIAGED,
         assignedToId: null,
         resolvedAt: null,
         closedAt: null,
+        slaStartedAt: now,
+        slaDeadline: newSlaDeadline,
+        slaPausedAt: null,
+        slaWarningSentAt: null,
+        slaEscalatedAt: null,
+        slaVersion: ticket.slaVersion + 1,
       },
     });
 
@@ -702,7 +1045,7 @@ export async function reopenTicket(
       throw createServiceError("Ticket changed while reopening. Refresh and try again.", 409);
     }
 
-    const updated = await tx.ticket.findUniqueOrThrow({
+    const updatedTicket = await tx.ticket.findUniqueOrThrow({
       where: { id_organisationId: { id: ticketId, organisationId } },
       include: { property: true, unit: true, creator: true, assignedTo: true },
     });
@@ -718,11 +1061,22 @@ export async function reopenTicket(
         description: reason
           ? `Ticket reopened: ${reason}`
           : `Ticket reopened by ${actor.name}`,
+        metadata: {
+          slaDeadline: newSlaDeadline.toISOString(),
+          slaVersion: updatedTicket.slaVersion,
+        },
       },
     });
 
-    return updated;
+    return {
+      updated: updatedTicket,
+      previousSlaVersion: ticket.slaVersion,
+    };
   });
+
+  await syncTicketSlaJobs(updated, { previousSlaVersion });
+
+  return updated;
 }
 
 /**
@@ -750,7 +1104,7 @@ export async function updateTicketStatus({
   if (newStatus === TicketStatus.REOPENED) {
     throw createServiceError("Use the reopen action to reopen a ticket", 400);
   }
-  return prisma.$transaction(async (tx) => {
+  const { updated, previousSlaVersion, slaAction } = await prisma.$transaction(async (tx) => {
     const ticket = await tx.ticket.findFirst({
       where: { id: ticketId, organisationId },
     });
@@ -773,21 +1127,48 @@ export async function updateTicketStatus({
       );
     }
 
+    const now = new Date();
+    const updateData: any = { status: newStatus };
+    let nextSlaAction: "none" | "cancel" | "schedule" = "none";
+
+    if (newStatus === TicketStatus.ON_HOLD) {
+      updateData.slaPausedAt = now;
+      updateData.slaVersion = ticket.slaVersion + 1;
+      nextSlaAction = "cancel";
+    } else if (
+      ticket.status === TicketStatus.ON_HOLD &&
+      newStatus === TicketStatus.IN_PROGRESS
+    ) {
+      const pausedMs = ticket.slaPausedAt
+        ? Math.max(0, now.getTime() - ticket.slaPausedAt.getTime())
+        : 0;
+      const baseStart = ticket.slaStartedAt ?? ticket.createdAt;
+      const baseDeadline =
+        ticket.slaDeadline ?? calculateSlaDeadline(baseStart, ticket.priority);
+
+      updateData.slaStartedAt = new Date(baseStart.getTime() + pausedMs);
+      updateData.slaDeadline = new Date(baseDeadline.getTime() + pausedMs);
+      updateData.slaPausedAt = null;
+      updateData.slaVersion = ticket.slaVersion + 1;
+      nextSlaAction = "schedule";
+    }
+
     const changed = await tx.ticket.updateMany({
       where: {
         id: ticketId,
         organisationId,
         status: ticket.status,
         assignedToId: ticket.assignedToId,
+        slaVersion: ticket.slaVersion,
       },
-      data: { status: newStatus },
+      data: updateData,
     });
 
     if (changed.count === 0) {
       throw createServiceError("Ticket changed while updating status. Refresh and try again.", 409);
     }
 
-    const updated = await tx.ticket.findUniqueOrThrow({
+    const updatedTicket = await tx.ticket.findUniqueOrThrow({
       where: { id_organisationId: { id: ticketId, organisationId } },
       include: { property: true, unit: true, creator: true, assignedTo: true },
     });
@@ -804,8 +1185,23 @@ export async function updateTicketStatus({
       },
     });
 
-    return updated;
+    return {
+      updated: updatedTicket,
+      previousSlaVersion: ticket.slaVersion,
+      slaAction: nextSlaAction,
+    };
   });
+
+  if (slaAction === "cancel") {
+    await syncTicketSlaJobs(updated, {
+      cancelOnly: true,
+      previousSlaVersion,
+    });
+  } else if (slaAction === "schedule") {
+    await syncTicketSlaJobs(updated, { previousSlaVersion });
+  }
+
+  return updated;
 }
 
 /**
@@ -866,7 +1262,7 @@ export async function mergeTickets(
     );
   }
 
-  return prisma.$transaction(async (tx) => {
+  const { mergedDuplicate, previousSlaVersion } = await prisma.$transaction(async (tx) => {
     const originalTicket = await tx.ticket.findFirst({
       where: {
         id: originalTicketId,
@@ -977,18 +1373,37 @@ export async function mergeTickets(
       },
     });
 
-    // Close and link duplicate ticket.
-    const mergedDuplicate = await tx.ticket.update({
+    // Close and link duplicate ticket with optimistic concurrency protection.
+    const mergeUpdate = await tx.ticket.updateMany({
+      where: {
+        id: resolvedDuplicateTicketId,
+        organisationId,
+        mergedIntoId: null,
+        slaVersion: duplicateTicket.slaVersion,
+      },
+      data: {
+        status: TicketStatus.CLOSED,
+        closedAt: now,
+        reopenUntil: null,
+        mergedIntoId: originalTicketId,
+        slaPausedAt: null,
+        slaVersion: duplicateTicket.slaVersion + 1,
+      },
+    });
+
+    if (mergeUpdate.count === 0) {
+      throw createServiceError(
+        "Ticket changed while merging. Refresh and try again.",
+        409
+      );
+    }
+
+    const mergedDuplicate = await tx.ticket.findUniqueOrThrow({
       where: {
         id_organisationId: {
           id: resolvedDuplicateTicketId,
           organisationId,
         },
-      },
-      data: {
-        status: TicketStatus.CLOSED,
-        closedAt: now,
-        mergedIntoId: originalTicketId,
       },
     });
 
@@ -1022,6 +1437,145 @@ export async function mergeTickets(
       },
     });
 
-    return mergedDuplicate;
+    return {
+      mergedDuplicate,
+      previousSlaVersion: duplicateTicket.slaVersion,
+    };
   });
+
+  await syncTicketSlaJobs(mergedDuplicate, {
+    cancelOnly: true,
+    previousSlaVersion,
+  });
+
+  return mergedDuplicate;
+}
+
+/**
+ * Updates a ticket's SLA deadline, increments slaVersion, and reschedules delayed BullMQ SLA jobs.
+ */
+export async function updateTicketSlaDeadline(
+  ticketId: string,
+  organisationId: string,
+  actor: AuthenticatedUser,
+  slaDeadlineInput: string | Date
+) {
+  assertRole(actor, ALL_TICKET_MANAGERS, "update ticket SLA");
+
+  const nextDeadline =
+    slaDeadlineInput instanceof Date
+      ? slaDeadlineInput
+      : new Date(slaDeadlineInput);
+
+  if (Number.isNaN(nextDeadline.getTime())) {
+    throw createServiceError("Invalid SLA deadline", 400);
+  }
+
+  const { updated, previousSlaVersion } = await prisma.$transaction(async (tx) => {
+    const ticket = await tx.ticket.findFirst({
+      where: { id: ticketId, organisationId },
+    });
+
+    if (!ticket) {
+      throw createServiceError("Ticket not found", 404);
+    }
+
+    await assertStoreAccess(ticket, actor, organisationId);
+
+    if (
+      ticket.mergedIntoId ||
+      ticket.status === TicketStatus.RESOLVED ||
+      ticket.status === TicketStatus.CLOSED
+    ) {
+      throw createServiceError(
+        `Cannot update SLA deadline for ticket in status ${ticket.status}`,
+        400
+      );
+    }
+
+    const slaStartedAt = ticket.slaStartedAt ?? ticket.createdAt;
+    if (nextDeadline.getTime() <= slaStartedAt.getTime()) {
+      throw createServiceError(
+        "SLA deadline must be after the SLA start time",
+        400
+      );
+    }
+
+    const changed = await tx.ticket.updateMany({
+      where: {
+        id: ticketId,
+        organisationId,
+        status: ticket.status,
+        slaVersion: ticket.slaVersion,
+      },
+      data: {
+        slaStartedAt,
+        slaDeadline: nextDeadline,
+        slaWarningSentAt: null,
+        slaEscalatedAt: null,
+        slaVersion: ticket.slaVersion + 1,
+      },
+    });
+
+    if (changed.count === 0) {
+      throw createServiceError(
+        "Ticket changed while updating SLA deadline. Refresh and try again.",
+        409
+      );
+    }
+
+    const updatedTicket = await tx.ticket.findUniqueOrThrow({
+      where: { id_organisationId: { id: ticketId, organisationId } },
+      include: { property: true, unit: true, creator: true, assignedTo: true },
+    });
+
+    await tx.ticketEvent.create({
+      data: {
+        organisationId,
+        ticketId,
+        actorId: actor.id,
+        eventType: "SLA_DEADLINE_UPDATED",
+        description: `SLA deadline updated by ${actor.name}`,
+        metadata: {
+          previousDeadline: ticket.slaDeadline?.toISOString() ?? null,
+          newDeadline: nextDeadline.toISOString(),
+          slaVersion: updatedTicket.slaVersion,
+        },
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        organisationId,
+        actorId: actor.id,
+        action: "SLA_DEADLINE_UPDATED",
+        entityType: "Ticket",
+        entityId: ticketId,
+        oldValues: {
+          slaDeadline: ticket.slaDeadline?.toISOString() ?? null,
+          slaVersion: ticket.slaVersion,
+        },
+        newValues: {
+          slaDeadline: nextDeadline.toISOString(),
+          slaVersion: updatedTicket.slaVersion,
+        },
+      },
+    });
+
+    return {
+      updated: updatedTicket,
+      previousSlaVersion: ticket.slaVersion,
+    };
+  });
+
+  if (updated.status === TicketStatus.ON_HOLD || updated.slaPausedAt) {
+    await syncTicketSlaJobs(updated, {
+      cancelOnly: true,
+      previousSlaVersion,
+    });
+  } else {
+    await syncTicketSlaJobs(updated, { previousSlaVersion });
+  }
+
+  return updated;
 }

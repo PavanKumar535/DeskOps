@@ -116,7 +116,10 @@ type TicketChangeAction =
   | "closed"
   | "reopened"
   | "merged"
-  | "comment_added";
+  | "comment_added"
+  | "sla_warning"
+  | "sla_escalated"
+  | "sla_updated";
 
 export function emitTicketChanged(
   organisationId: string,

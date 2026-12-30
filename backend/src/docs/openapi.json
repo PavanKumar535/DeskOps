@@ -82,7 +82,12 @@
             "example": "HIGH"
           },
           "propertyId": { "type": "string", "format": "uuid" },
-          "unitId": { "type": "string", "format": "uuid" }
+          "unitId": { "type": "string", "format": "uuid" },
+          "teamId": { "type": "string", "format": "uuid" },
+          "assignmentStrategy": {
+            "type": "string",
+            "enum": ["MANUAL", "ROUND_ROBIN", "LEAST_LOADED"]
+          }
         }
       },
       "TriageTicketRequest": {
@@ -94,9 +99,48 @@
       },
       "AssignTicketRequest": {
         "type": "object",
+        "properties": {
+          "technicianId": { "type": "string", "format": "uuid" },
+          "teamId": { "type": "string", "format": "uuid" },
+          "strategy": {
+            "type": "string",
+            "enum": ["MANUAL", "ROUND_ROBIN", "LEAST_LOADED"],
+            "default": "MANUAL"
+          }
+        }
+      },
+      "CreateTeamRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "example": "Electrical Team" },
+          "description": { "type": "string", "example": "Handles electrical and HVAC issues" },
+          "defaultStrategy": {
+            "type": "string",
+            "enum": ["MANUAL", "ROUND_ROBIN", "LEAST_LOADED"],
+            "default": "ROUND_ROBIN"
+          }
+        }
+      },
+      "AddTeamMemberRequest": {
+        "type": "object",
         "required": ["technicianId"],
         "properties": {
           "technicianId": { "type": "string", "format": "uuid" }
+        }
+      },
+      "UpdateTeamMemberStatusRequest": {
+        "type": "object",
+        "required": ["isActive"],
+        "properties": {
+          "isActive": { "type": "boolean" }
+        }
+      },
+      "UpdateTechnicianAvailabilityRequest": {
+        "type": "object",
+        "properties": {
+          "isActive": { "type": "boolean" },
+          "isAvailable": { "type": "boolean" }
         }
       },
       "UpdateTicketStatusRequest": {
@@ -107,6 +151,13 @@
             "type": "string",
             "enum": ["NEW", "TRIAGED", "ASSIGNED", "IN_PROGRESS", "ON_HOLD", "RESOLVED", "CLOSED", "REOPENED"]
           }
+        }
+      },
+      "UpdateTicketSlaRequest": {
+        "type": "object",
+        "required": ["slaDeadline"],
+        "properties": {
+          "slaDeadline": { "type": "string", "format": "date-time", "example": "2026-12-21T18:00:00.000Z" }
         }
       },
       "ResolveTicketRequest": {
@@ -146,6 +197,46 @@
           "subject": { "type": "string", "example": "Heating issue in lobby" },
           "body": { "type": "string", "example": "Lobby radiator is cold." }
         }
+      },
+      "OrganisationCounts": {
+        "type": "object",
+        "properties": {
+          "users": { "type": "integer", "example": 10 },
+          "properties": { "type": "integer", "example": 5 },
+          "units": { "type": "integer", "example": 40 },
+          "tickets": { "type": "integer", "example": 25 },
+          "teams": { "type": "integer", "example": 3 }
+        }
+      },
+      "OrganisationProfile": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "code": { "type": "string", "example": "ORG-ACME-4F9A" },
+          "name": { "type": "string", "example": "Acme Facilities Management" },
+          "description": { "type": "string", "nullable": true },
+          "contactEmail": { "type": "string", "format": "email", "nullable": true },
+          "contactPhone": { "type": "string", "nullable": true },
+          "address": { "type": "string", "nullable": true },
+          "website": { "type": "string", "format": "uri", "nullable": true },
+          "timezone": { "type": "string", "example": "Asia/Kolkata" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "counts": { "$ref": "#/components/schemas/OrganisationCounts" }
+        }
+      },
+      "UpdateOrganisationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "description": { "type": "string", "maxLength": 1000, "nullable": true },
+          "contactEmail": { "type": "string", "format": "email", "maxLength": 255, "nullable": true },
+          "contactPhone": { "type": "string", "minLength": 7, "maxLength": 30, "nullable": true },
+          "address": { "type": "string", "maxLength": 300, "nullable": true },
+          "website": { "type": "string", "format": "uri", "maxLength": 255, "nullable": true },
+          "timezone": { "type": "string", "example": "Asia/Kolkata" }
+        }
       }
     }
   },
@@ -176,6 +267,16 @@
         "responses": {
           "200": { "description": "Database connected" },
           "500": { "description": "Database error" }
+        }
+      }
+    },
+    "/health/worker": {
+      "get": {
+        "summary": "Redis and BullMQ Worker Health Check",
+        "description": "Reports Redis connectivity, worker mode status, and SLA BullMQ worker status.",
+        "responses": {
+          "200": { "description": "Worker infrastructure healthy or Redis optional in current mode" },
+          "503": { "description": "Redis configured/enabled but unreachable" }
         }
       }
     },
@@ -320,9 +421,70 @@
     "/api/v1/organisation": {
       "get": {
         "summary": "Organisation Details",
+        "description": "Returns the authenticated user's organisation profile, unique code, and linked operational counts scoped by req.tenantId. New organisations are created exclusively through the controlled backend provisioning service/CLI (npm run org:provision).",
         "security": [{ "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "Current tenant organisation information" }
+          "200": {
+            "description": "Current tenant organisation profile and linked counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "example": "success" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "organisation": { "$ref": "#/components/schemas/OrganisationProfile" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Authentication required" },
+          "403": { "description": "Tenant context missing or cross-tenant spoofing attempted" },
+          "404": { "description": "Organisation not found" }
+        }
+      },
+      "patch": {
+        "summary": "Update Organisation Profile",
+        "description": "ORG_ADMIN only. Updates the current tenant's name and profile fields using req.tenantId and records old/new values in AuditLog. Rejects immutable fields (id, code, organisationId, ownership fields).",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateOrganisationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Organisation profile updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "example": "success" },
+                    "message": { "type": "string", "example": "Organisation profile updated successfully" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "organisation": { "$ref": "#/components/schemas/OrganisationProfile" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Validation failed or immutable fields provided" },
+          "401": { "description": "Authentication required" },
+          "403": { "description": "Organisation administrator access required or cross-tenant spoofing attempted" },
+          "404": { "description": "Organisation not found" }
         }
       }
     },
@@ -340,7 +502,112 @@
         "summary": "List Technicians",
         "security": [{ "bearerAuth": [] }],
         "responses": {
-          "200": { "description": "List of available technicians in organisation" }
+          "200": { "description": "List of technicians in organisation with active and availability status" }
+        }
+      }
+    },
+    "/api/v1/teams": {
+      "get": {
+        "summary": "List Teams and Member Workloads",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Teams in organisation with members and active ticket counts" },
+          "403": { "description": "Insufficient permissions" }
+        }
+      },
+      "post": {
+        "summary": "Create Team",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateTeamRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Team created" },
+          "403": { "description": "Organisation administrator access required" }
+        }
+      }
+    },
+    "/api/v1/teams/{id}": {
+      "get": {
+        "summary": "Get Team Details",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": {
+          "200": { "description": "Team details with member workloads" },
+          "404": { "description": "Team not found" }
+        }
+      }
+    },
+    "/api/v1/teams/{id}/members": {
+      "post": {
+        "summary": "Add Technician to Team",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AddTeamMemberRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Team member added" },
+          "403": { "description": "Organisation administrator access required" },
+          "404": { "description": "Team or technician not found in organisation" }
+        }
+      }
+    },
+    "/api/v1/teams/{id}/members/{technicianId}": {
+      "patch": {
+        "summary": "Activate or Deactivate Team Member",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "technicianId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateTeamMemberStatusRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Team member status updated" },
+          "403": { "description": "Organisation administrator access required" }
+        }
+      }
+    },
+    "/api/v1/admin/technicians/{id}/availability": {
+      "patch": {
+        "summary": "Update Technician Active/Availability Status",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateTechnicianAvailabilityRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Technician availability updated" },
+          "403": { "description": "Organisation administrator access required" },
+          "404": { "description": "Technician not found in organisation" }
         }
       }
     },
@@ -429,7 +696,10 @@
         },
         "responses": {
           "200": { "description": "Ticket assigned" },
-          "409": { "description": "Concurrency conflict (version mismatch)" }
+          "400": { "description": "Invalid strategy, inactive technician, cross-team violation, or ineligible status" },
+          "403": { "description": "Insufficient permissions" },
+          "404": { "description": "Ticket, team, or technician not found in organisation" },
+          "409": { "description": "Concurrency conflict or no eligible technicians in team" }
         }
       }
     },
@@ -450,6 +720,30 @@
         },
         "responses": {
           "200": { "description": "Status updated" }
+        }
+      }
+    },
+    "/api/v1/tickets/{id}/sla": {
+      "patch": {
+        "summary": "Update Ticket SLA Deadline",
+        "description": "Updates the SLA deadline for an active ticket, increments slaVersion to invalidate older delayed BullMQ jobs, and reschedules 75% warning and 100% escalation jobs.",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateTicketSlaRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "SLA deadline updated and jobs rescheduled" },
+          "400": { "description": "Invalid SLA deadline or ineligible ticket state" },
+          "403": { "description": "Insufficient permissions" },
+          "409": { "description": "Concurrent ticket update conflict" }
         }
       }
     },

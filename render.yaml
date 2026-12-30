@@ -8,7 +8,7 @@ services:
     region: oregon
     rootDir: backend
     buildCommand: npm ci --include=dev && npm run db:generate && npm run build
-    startCommand: npm run db:migrate:deploy && npm start
+    startCommand: npm run db:migrate:deploy && npm run seed:staging && npm start
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
@@ -36,6 +36,8 @@ services:
         value: ticket-attachments
       - key: INBOUND_EMAIL_WEBHOOK_SECRETS
         sync: false
+      - key: SEED_STAGING_DATA
+        value: "true"
 
   # Frontend Static Site
   - type: web
@@ -51,6 +53,8 @@ services:
     envVars:
       - key: VITE_API_URL
         value: https://deskops-backend-staging.onrender.com
+      - key: VITE_ENABLE_TEST_LOGINS
+        value: "true"
       - key: VITE_SUPABASE_URL
         sync: false
       - key: VITE_SUPABASE_ANON_KEY

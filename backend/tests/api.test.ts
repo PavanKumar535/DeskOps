@@ -58,6 +58,14 @@ describe("DeskOps API & Multi-Tenant Isolation Test Suite", () => {
       expect(res.body.status).toBe("success");
       expect(res.body.data.connected).toBe(true);
     });
+
+    it("GET /health/worker should report Redis and SLA worker health", async () => {
+      const res = await request(app).get("/health/worker");
+      expect([200, 503]).toContain(res.status);
+      expect(res.body.data).toHaveProperty("workerModeEnabled");
+      expect(res.body.data).toHaveProperty("redis");
+      expect(res.body.data).toHaveProperty("slaWorker");
+    });
   });
 
   describe("2. Authentication Flows", () => {

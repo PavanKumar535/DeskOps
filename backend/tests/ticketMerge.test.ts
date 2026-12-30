@@ -231,4 +231,62 @@ describe("CR-1: Ticket Merge", () => {
     expect(duplicateMergeEvent).not.toBeNull();
     expect(duplicateMergeEvent?.actorId).toBe(adminId);
   });
+
+  it("should reject reopening a merged duplicate ticket even if reopenUntil is set", async () => {
+    const original = await request(app)
+      .post("/api/v1/tickets")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        title: "Original ticket for reopen guard test",
+        description: "Primary ticket description",
+        priority: "MEDIUM",
+        category: "General",
+        propertyId,
+        unitId,
+      });
+
+    expect(original.status).toBe(201);
+
+    const duplicate = await request(app)
+      .post("/api/v1/tickets")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        title: "Duplicate ticket for reopen guard test",
+        description: "Duplicate ticket description",
+        priority: "MEDIUM",
+        category: "General",
+        propertyId,
+        unitId,
+      });
+
+    expect(duplicate.status).toBe(201);
+    const dupId = duplicate.body.data.ticket.id;
+
+    // Simulate an active reopening window existing prior to merge
+    await prisma.ticket.update({
+      where: { id: dupId },
+      data: { reopenUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
+    });
+
+    const merge = await request(app)
+      .post(`/api/v1/tickets/${original.body.data.ticket.id}/merge`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ duplicateTicketId: dupId });
+
+    expect(merge.status).toBe(200);
+
+    const reopenAttempt = await request(app)
+      .post(`/api/v1/tickets/${dupId}/reopen`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: "Attempting to reopen merged duplicate" });
+
+    expect(reopenAttempt.status).toBe(400);
+    expect(reopenAttempt.body.message).toContain("Merged duplicate tickets cannot be reopened");
+
+    const persistedDuplicate = await prisma.ticket.findUnique({
+      where: { id: dupId },
+    });
+    expect(persistedDuplicate?.status).toBe("CLOSED");
+    expect(persistedDuplicate?.reopenUntil).toBeNull();
+  });
 });

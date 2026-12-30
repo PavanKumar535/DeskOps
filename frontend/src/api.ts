@@ -43,6 +43,39 @@ export interface User {
   };
 }
 
+export interface OrganisationCounts {
+  users: number;
+  properties: number;
+  units: number;
+  tickets: number;
+  teams: number;
+}
+
+export interface OrganisationProfile {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  address: string | null;
+  website: string | null;
+  timezone: string;
+  createdAt: string;
+  updatedAt: string;
+  counts: OrganisationCounts;
+}
+
+export interface UpdateOrganisationPayload {
+  name?: string;
+  description?: string | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  address?: string | null;
+  website?: string | null;
+  timezone?: string;
+}
+
 export interface TicketEvent {
   id: string;
   ticketId: string;
@@ -256,4 +289,28 @@ export async function apiRequest<T = unknown>(
           : getErrorMessage(err, "Network error"),
     };
   }
+}
+
+export async function getOrganisation(
+  token: string
+): Promise<ApiResponse<{ organisation: OrganisationProfile }>> {
+  return apiRequest<{ organisation: OrganisationProfile }>(
+    "/api/v1/organisation",
+    {},
+    token
+  );
+}
+
+export async function updateOrganisation(
+  token: string,
+  payload: UpdateOrganisationPayload
+): Promise<ApiResponse<{ organisation: OrganisationProfile }>> {
+  return apiRequest<{ organisation: OrganisationProfile }>(
+    "/api/v1/organisation",
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+    token
+  );
 }
