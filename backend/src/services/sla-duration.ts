@@ -1,4 +1,5 @@
 import { TicketPriority } from "../generated/prisma/enums";
+import { BusinessHoursConfig, calculateBusinessDueDate, calculateBusinessMinutes } from "./businessHours.service";
 
 export const SLA_WARNING_RATIO = 0.75;
 
@@ -42,8 +43,24 @@ export function calculateSlaDeadline(
 export function calculateSlaThresholds(
   slaStartedAt: Date,
   slaDeadline: Date,
-  now: Date = new Date()
+  now: Date = new Date(),
+  businessHours?: BusinessHoursConfig,
 ): SlaThresholds {
+  if (businessHours) {
+    const totalBusinessMinutes = calculateBusinessMinutes(slaStartedAt, slaDeadline, businessHours);
+    const warningAt = calculateBusinessDueDate(
+      slaStartedAt,
+      Math.floor(totalBusinessMinutes * SLA_WARNING_RATIO),
+      businessHours,
+    );
+    return {
+      totalDurationMs: totalBusinessMinutes * 60_000,
+      warningAt,
+      escalationAt: new Date(slaDeadline),
+      warningDelayMs: Math.max(0, warningAt.getTime() - now.getTime()),
+      escalationDelayMs: Math.max(0, slaDeadline.getTime() - now.getTime()),
+    };
+  }
   const totalDurationMs = Math.max(
     0,
     slaDeadline.getTime() - slaStartedAt.getTime()

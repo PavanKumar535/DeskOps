@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   calculateBusinessMinutes,
   calculateBusinessDueDate,
+  calculateBusinessStartDate,
 } from "../../src/services/businessHours.service";
 
 describe("Business Hours SLA Calculation", () => {
@@ -26,6 +27,22 @@ describe("Business Hours SLA Calculation", () => {
     });
 
     expect(result).toBe(180);
+  });
+
+  it("preserves sub-minute business time for an unexpired SLA", () => {
+    const remainingMinutes = calculateBusinessMinutes(
+      new Date("2026-12-14T10:00:30.000Z"),
+      new Date("2026-12-14T10:00:45.000Z"),
+      {
+        timezone: "UTC",
+        startHour: 9,
+        endHour: 17,
+        workingDays: [1, 2, 3, 4, 5],
+        holidays: [],
+      },
+    );
+
+    expect(remainingMinutes * 60_000).toBe(15_000);
   });
 
   it("should exclude configured holidays from business hours", () => {
@@ -59,6 +76,57 @@ describe("Business Hours SLA Calculation", () => {
     });
 
     expect(result.toISOString()).toBe("2026-12-14T10:00:00.000Z");
+  });
+
+  it("finds the effective SLA start across weekends and holidays", () => {
+    const config = {
+      timezone: "UTC",
+      startHour: 9,
+      endHour: 17,
+      workingDays: [1, 2, 3, 4, 5],
+      holidays: ["2026-12-14"],
+    };
+    const createdAt = new Date("2026-12-11T16:00:00.000Z");
+    const deadline = calculateBusinessDueDate(createdAt, 120, config);
+
+    expect(deadline.toISOString()).toBe("2026-12-15T10:00:00.000Z");
+    const effectiveStart = calculateBusinessStartDate(deadline, 120, config);
+    expect(effectiveStart.toISOString()).toBe("2026-12-11T16:00:00.000Z");
+    expect(calculateBusinessMinutes(effectiveStart, deadline, config)).toBe(120);
+  });
+
+  it("preserves a partially consumed business SLA after a weekend pause", () => {
+    const config = {
+      timezone: "UTC",
+      startHour: 9,
+      endHour: 17,
+      workingDays: [1, 2, 3, 4, 5],
+      holidays: [],
+    };
+    const startedAt = new Date("2026-12-11T16:00:00.000Z");
+    const originalDeadline = calculateBusinessDueDate(startedAt, 120, config);
+    const pausedAt = new Date("2026-12-11T16:30:00.000Z");
+    const resumedAt = new Date("2026-12-15T09:00:00.000Z");
+    const remainingMinutes = calculateBusinessMinutes(
+      pausedAt,
+      originalDeadline,
+      config,
+    );
+    const resumedDeadline = calculateBusinessDueDate(
+      resumedAt,
+      remainingMinutes,
+      config,
+    );
+    const resumedEffectiveStart = calculateBusinessStartDate(
+      resumedDeadline,
+      120,
+      config,
+    );
+
+    expect(remainingMinutes).toBe(90);
+    expect(resumedDeadline.toISOString()).toBe("2026-12-15T10:30:00.000Z");
+    expect(resumedEffectiveStart.toISOString()).toBe("2026-12-14T16:30:00.000Z");
+    expect(calculateBusinessMinutes(resumedEffectiveStart, resumedDeadline, config)).toBe(120);
   });
 
   it("should exclude warehouse shutdown time from business minutes", () => {

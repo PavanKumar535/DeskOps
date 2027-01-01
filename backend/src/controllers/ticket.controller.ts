@@ -4,6 +4,7 @@ import * as ticketService from "../services/ticket.service";
 import { TicketStatus, CommentVisibility } from "../generated/prisma/enums";
 import * as commentService from "../services/comment.service";
 import { emitTicketChanged } from "../socket";
+import { getTicketSlaDisplayState } from "../services/sla.service";
 
 function getParamId(req: Request): string {
   return Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
@@ -181,7 +182,9 @@ export async function updateTicketStatusController(
 
     emitTicketChanged(req.tenantId, updatedTicket.id, "status_updated");
 
-    return sendSuccess(res, { ticket: updatedTicket }, "Ticket status updated");
+    return sendSuccess(res, {
+      ticket: { ...updatedTicket, ...await getTicketSlaDisplayState(updatedTicket) },
+    }, "Ticket status updated");
   } catch (err: any) {
     if (err.statusCode) {
       return sendError(res, err.message, err.statusCode);

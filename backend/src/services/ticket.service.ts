@@ -15,8 +15,13 @@ import { AuthenticatedUser } from "../types/express";
 import { AssignTicketInput, CreateTicketInput } from "../schemas/ticket.schema";
 import {
   calculateSlaDeadline,
+  calculateSlaDeadlineForProperty,
+  calculateBusinessSlaResumeWindow,
+  isBusinessSlaWindow,
+  getTicketSlaDisplayState,
   syncTicketSlaJobs,
 } from "./sla.service";
+import { getOptionalPropertyBusinessHoursConfig } from "./businessHours.service";
 import { lockAndSelectTeamTechnician } from "./assignment.service";
 
 export interface ServiceError extends Error {
@@ -194,7 +199,7 @@ export async function createTicket(
     const priority =
       (input.priority as TicketPriority) || TicketPriority.MEDIUM;
     const now = new Date();
-    const slaDeadline = calculateSlaDeadline(now, priority);
+    const slaDeadline = await calculateSlaDeadlineForProperty(now, priority, input.propertyId, organisationId);
     const initialStatus = selectedTechnician
       ? TicketStatus.ASSIGNED
       : TicketStatus.NEW;
@@ -411,7 +416,7 @@ export async function getTicketById(
     throw createServiceError("Ticket not found", 404);
   }
 
-  return ticket;
+  return { ...ticket, ...await getTicketSlaDisplayState(ticket) };
 }
 
 /**
@@ -471,7 +476,7 @@ export async function triageTicket(
           ? new Date()
           : (ticket.slaStartedAt ?? ticket.createdAt);
       updateData.slaStartedAt = slaStartedAt;
-      updateData.slaDeadline = calculateSlaDeadline(slaStartedAt, effectivePriority);
+      updateData.slaDeadline = await calculateSlaDeadlineForProperty(slaStartedAt, effectivePriority, ticket.propertyId, organisationId);
       updateData.slaWarningSentAt = null;
       updateData.slaEscalatedAt = null;
       updateData.slaVersion = ticket.slaVersion + 1;
@@ -1017,7 +1022,7 @@ export async function reopenTicket(
     }
 
     const now = new Date();
-    const newSlaDeadline = calculateSlaDeadline(now, ticket.priority);
+    const newSlaDeadline = await calculateSlaDeadlineForProperty(now, ticket.priority, ticket.propertyId, organisationId);
 
     const changed = await tx.ticket.updateMany({
       where: {
@@ -1139,15 +1144,26 @@ export async function updateTicketStatus({
       ticket.status === TicketStatus.ON_HOLD &&
       newStatus === TicketStatus.IN_PROGRESS
     ) {
-      const pausedMs = ticket.slaPausedAt
-        ? Math.max(0, now.getTime() - ticket.slaPausedAt.getTime())
-        : 0;
       const baseStart = ticket.slaStartedAt ?? ticket.createdAt;
       const baseDeadline =
         ticket.slaDeadline ?? calculateSlaDeadline(baseStart, ticket.priority);
-
-      updateData.slaStartedAt = new Date(baseStart.getTime() + pausedMs);
-      updateData.slaDeadline = new Date(baseDeadline.getTime() + pausedMs);
+      const calendar = await getOptionalPropertyBusinessHoursConfig(ticket.propertyId, organisationId);
+      if (calendar && ticket.slaPausedAt && ticket.slaStartedAt && ticket.slaDeadline &&
+          isBusinessSlaWindow(ticket.slaStartedAt, ticket.slaDeadline, ticket.priority, calendar)) {
+        Object.assign(updateData, calculateBusinessSlaResumeWindow(
+          ticket.slaPausedAt,
+          now,
+          baseDeadline,
+          ticket.priority,
+          calendar,
+        ));
+      } else {
+        const pausedMs = ticket.slaPausedAt
+          ? Math.max(0, now.getTime() - ticket.slaPausedAt.getTime())
+          : 0;
+        updateData.slaStartedAt = new Date(baseStart.getTime() + pausedMs);
+        updateData.slaDeadline = new Date(baseDeadline.getTime() + pausedMs);
+      }
       updateData.slaPausedAt = null;
       updateData.slaVersion = ticket.slaVersion + 1;
       nextSlaAction = "schedule";

@@ -39,6 +39,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
   onTicketUpdated,
 }) => {
   const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [slaElapsedMs, setSlaElapsedMs] = useState(0);
   const [events, setEvents] = useState<TicketEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
@@ -72,8 +73,42 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
 
   const detailRequestSeqRef = useRef(0);
   const commentsRequestSeqRef = useRef(0);
+  const slaSnapshotReceivedAtRef = useRef<number | null>(null);
+
+  const applyTicketSnapshot = useCallback((nextTicket: Ticket) => {
+    // Use a monotonic local baseline. Comparing Date.now() with the backend's
+    // clock can clamp a valid remaining time to zero when Docker/host clocks
+    // differ, even though both timestamps are valid UTC dates.
+    slaSnapshotReceivedAtRef.current = performance.now();
+    setSlaElapsedMs(0);
+    setTicket(nextTicket);
+  }, []);
 
   const canCreateInternal = user.role !== "RESIDENT";
+  const slaStatus = ticket?.slaStatus;
+
+  useEffect(() => {
+    if (slaStatus !== "RUNNING") return;
+    const timer = window.setInterval(() => {
+      const receivedAt = slaSnapshotReceivedAtRef.current;
+      setSlaElapsedMs(receivedAt === null ? 0 : performance.now() - receivedAt);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [slaStatus]);
+
+  const slaRemainingMs = ticket?.slaRemainingMs == null
+    ? null
+    : Math.max(0, ticket.slaRemainingMs - (ticket.slaStatus === "RUNNING"
+      ? slaElapsedMs
+      : 0));
+  const formatSlaRemaining = (milliseconds: number) => {
+    const totalSeconds = Math.ceil(milliseconds / 1000);
+    const days = Math.floor(totalSeconds / 86400);
+    const hours = Math.floor((totalSeconds % 86400) / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    return days > 0 ? `${days}d ${hours}h ${minutes}m` : `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  };
 
   const refreshTicketInBackground = useCallback(async () => {
     const requestSeq = ++detailRequestSeqRef.current;
@@ -116,7 +151,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
         return;
       }
 
-      setTicket(ticketRes.data.ticket);
+      applyTicketSnapshot(ticketRes.data.ticket);
       setEvents(eventsRes.data.events);
       setComments(commentsRes.data.comments);
       setError(null);
@@ -125,7 +160,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
     } catch {
       // Preserve current view state on transient background refresh failures.
     }
-  }, [ticketId, token]);
+  }, [ticketId, token, applyTicketSnapshot]);
 
   const fetchComments = useCallback(
     async (showLoader = false) => {
@@ -196,7 +231,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
         }
 
         if (ticketRes.success && ticketRes.data?.ticket) {
-          setTicket(ticketRes.data.ticket);
+          applyTicketSnapshot(ticketRes.data.ticket);
 
           if (ticketRes.data.ticket.events) {
             setEvents(ticketRes.data.ticket.events);
@@ -235,7 +270,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [ticketId, token]);
+  }, [ticketId, token, applyTicketSnapshot]);
 
   // Silent background refresh using Dashboard's shared real-time event listener
   useEffect(() => {
@@ -350,6 +385,7 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
       );
 
       if (res.success && res.data?.ticket) {
+        applyTicketSnapshot(res.data.ticket);
         setSuccessMessage(`Ticket transitioned to ${newStatus}`);
         await handleRefresh();
       } else {
@@ -669,6 +705,20 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
           <h4>Problem Description</h4>
           <p>{ticket.description}</p>
         </div>
+
+        {ticket.slaStatus && ticket.slaStatus !== "STOPPED" && slaRemainingMs !== null && (
+          <section className="ticket-sla-clock" aria-label="Service level agreement clock">
+            <div className="ticket-sla-clock-heading">
+              <strong>SLA</strong>
+              <span className={`sla-state-badge sla-state-${ticket.slaStatus.toLowerCase()}`} role="status">
+                {ticket.slaStatus === "PAUSED" ? "⏸ PAUSED" : "RUNNING"}
+              </span>
+            </div>
+            <p className="ticket-sla-remaining" aria-live="off">{formatSlaRemaining(slaRemainingMs)} remaining</p>
+            {ticket.slaStatus === "PAUSED" && <p className="ticket-sla-paused-message">SLA clock paused while ticket is on hold.</p>}
+            {ticket.slaDeadline && <small>Deadline: {new Date(ticket.slaDeadline).toLocaleString()}</small>}
+          </section>
+        )}
 
         {/* Metadata Grid */}
         <div className="ticket-meta-grid">
