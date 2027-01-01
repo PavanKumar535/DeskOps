@@ -32,6 +32,14 @@ export const thumbnailQueue = new Queue("attachment-thumbnails", {
   connection,
 });
 
+export async function closeThumbnailQueue(): Promise<void> {
+  try {
+    await thumbnailQueue.close();
+  } finally {
+    if (connection.status !== "end") connection.disconnect();
+  }
+}
+
 thumbnailQueue.on("error", (err: Error) => {
   if (!isTestEnv) {
     const now = Date.now();

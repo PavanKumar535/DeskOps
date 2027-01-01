@@ -122,6 +122,7 @@ vi.mock("../src/queues/sla.queue", async (importOriginal) => {
 });
 
 import {
+  calculateBusinessSlaResumeWindow,
   calculateSlaThresholds,
   executeSlaJob,
   scheduleTicketSlaJobs,
@@ -188,6 +189,26 @@ describe("SLA BullMQ Delayed Jobs & Worker Rechecking", () => {
     ticketWatcherFindManyMock.mockResolvedValue([]);
     ticketWatcherCreateManyMock.mockResolvedValue({ count: 0 });
     ticketWatcherDeleteManyMock.mockResolvedValue({ count: 0 });
+  });
+
+  it("resumes a calendar SLA without consuming a weekend or configured holiday", () => {
+    vi.stubEnv("SLA_URGENT_MINUTES", "120");
+    const window = calculateBusinessSlaResumeWindow(
+      new Date("2026-12-11T16:30:00.000Z"),
+      new Date("2026-12-15T09:00:00.000Z"),
+      new Date("2026-12-15T10:00:00.000Z"),
+      TicketPriority.URGENT,
+      {
+        timezone: "UTC",
+        startHour: 9,
+        endHour: 17,
+        workingDays: [1, 2, 3, 4, 5],
+        holidays: ["2026-12-14"],
+      },
+    );
+    expect(window.slaDeadline.toISOString()).toBe("2026-12-15T10:30:00.000Z");
+    expect(window.slaStartedAt.toISOString()).toBe("2026-12-11T16:30:00.000Z");
+    vi.unstubAllEnvs();
   });
 
   afterEach(() => {

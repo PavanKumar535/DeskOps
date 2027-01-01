@@ -278,23 +278,63 @@ describe("SLA API, Lifecycle & BullMQ Integration Suite", () => {
     expect(resumeRes.status).toBe(200);
     expect(resumeRes.body.data.ticket.slaPausedAt).toBeNull();
     expect(resumeRes.body.data.ticket.slaVersion).toBe(beforeResume.slaVersion + 1);
+    expect(resumeRes.body.data.ticket.slaStatus).toBe("RUNNING");
+    expect(resumeRes.body.data.ticket.slaRemainingMs).toBeGreaterThan(0);
+    expect(new Date(resumeRes.body.data.ticket.slaDeadline).getTime()).toBeGreaterThan(
+      new Date(resumeRes.body.data.ticket.slaCalculatedAt).getTime(),
+    );
     expect(new Date(resumeRes.body.data.ticket.slaDeadline).getTime()).toBeGreaterThanOrEqual(
       beforeResume.slaDeadline!.getTime()
     );
 
+    const refreshedRes = await request(app)
+      .get(`/api/v1/tickets/${ticketId}`)
+      .set("Authorization", `Bearer ${orgAAdminToken}`);
+    expect(refreshedRes.status).toBe(200);
+    expect(refreshedRes.body.data.ticket.slaRemainingMs).toBeGreaterThan(0);
+
+    const repeatedHoldRes = await request(app)
+      .patch(`/api/v1/tickets/${ticketId}/status`)
+      .set("Authorization", `Bearer ${orgAAdminToken}`)
+      .send({ status: "ON_HOLD" });
+    expect(repeatedHoldRes.status).toBe(200);
+    expect(repeatedHoldRes.body.data.ticket.slaPausedAt).not.toBeNull();
+    expect(repeatedHoldRes.body.data.ticket.slaStatus).toBe("PAUSED");
+    expect(repeatedHoldRes.body.data.ticket.slaRemainingMs).toBeGreaterThan(0);
+    expect(repeatedHoldRes.body.data.ticket.slaVersion).toBe(beforeResume.slaVersion + 2);
+    expect(repeatedHoldRes.body.data.ticket.slaCalculatedAt).toMatch(/Z$/);
+
+    const pausedRefreshRes = await request(app)
+      .get(`/api/v1/tickets/${ticketId}`)
+      .set("Authorization", `Bearer ${orgAAdminToken}`);
+    expect(pausedRefreshRes.status).toBe(200);
+    expect(pausedRefreshRes.body.data.ticket.slaStatus).toBe("PAUSED");
+    expect(pausedRefreshRes.body.data.ticket.slaRemainingMs).toBe(
+      repeatedHoldRes.body.data.ticket.slaRemainingMs,
+    );
+
+    const repeatedResumeRes = await request(app)
+      .patch(`/api/v1/tickets/${ticketId}/status`)
+      .set("Authorization", `Bearer ${orgAAdminToken}`)
+      .send({ status: "IN_PROGRESS" });
+    expect(repeatedResumeRes.status).toBe(200);
+    expect(repeatedResumeRes.body.data.ticket.slaPausedAt).toBeNull();
+    expect(repeatedResumeRes.body.data.ticket.slaVersion).toBe(beforeResume.slaVersion + 3);
+
     // Resolve and close
+    const activeBeforeResolve = await prisma.ticket.findUniqueOrThrow({ where: { id: ticketId } });
     const resolveRes = await request(app)
       .post(`/api/v1/tickets/${ticketId}/resolve`)
       .set("Authorization", `Bearer ${orgAAdminToken}`)
       .send({ resolutionNotes: "Fixed" });
     expect(resolveRes.status).toBe(200);
-    expect(resolveRes.body.data.ticket.slaVersion).toBe(beforeResume.slaVersion + 2);
+    expect(resolveRes.body.data.ticket.slaVersion).toBe(activeBeforeResolve.slaVersion + 1);
 
     const closeRes = await request(app)
       .post(`/api/v1/tickets/${ticketId}/close`)
       .set("Authorization", `Bearer ${orgAAdminToken}`);
     expect(closeRes.status).toBe(200);
-    expect(closeRes.body.data.ticket.slaVersion).toBe(beforeResume.slaVersion + 3);
+    expect(closeRes.body.data.ticket.slaVersion).toBe(activeBeforeResolve.slaVersion + 2);
 
     // Reopen -> fresh SLA schedule
     const reopenRes = await request(app)
@@ -303,7 +343,7 @@ describe("SLA API, Lifecycle & BullMQ Integration Suite", () => {
       .send({ reason: "Reopened for verification" });
     expect(reopenRes.status).toBe(200);
     expect(reopenRes.body.data.ticket.status).toBe("TRIAGED");
-    expect(reopenRes.body.data.ticket.slaVersion).toBe(beforeResume.slaVersion + 4);
+    expect(reopenRes.body.data.ticket.slaVersion).toBe(activeBeforeResolve.slaVersion + 3);
     expect(reopenRes.body.data.ticket.slaDeadline).toBeTruthy();
 
     if (redisAvailable) {

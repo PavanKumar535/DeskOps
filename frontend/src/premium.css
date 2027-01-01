@@ -245,6 +245,57 @@ button:disabled { cursor: not-allowed; }
 :root[data-theme="light"] .dropzone-copy strong { color: #34435e; }
 :root[data-theme="light"] .dropzone-copy small { color: #68758d; }
 :root[data-theme="light"] .status-filter select { color: #34435e; border-color: #cdd5e3; background: #fff; }
+:root[data-theme="light"] .org-enterprise-card,
+:root[data-theme="light"] .org-identifier-chip,
+:root[data-theme="light"] .org-profile-item,
+:root[data-theme="light"] .org-edit-form,
+:root[data-theme="light"] .org-kpi-tile {
+  color: #26344d;
+  border-color: #d9dfeb;
+  background: #fff;
+  box-shadow: 0 10px 32px rgba(33,48,80,.055);
+}
+:root[data-theme="light"] .org-identity-copy h2,
+:root[data-theme="light"] .org-edit-header h3,
+:root[data-theme="light"] .org-kpi-tile strong { color: #172238; }
+:root[data-theme="light"] .org-subtitle,
+:root[data-theme="light"] .org-chip-label,
+:root[data-theme="light"] .org-profile-item dt,
+:root[data-theme="light"] .org-kpi-tile span,
+:root[data-theme="light"] .org-kpi-tile small,
+:root[data-theme="light"] .org-immutable-note { color: #65728a; }
+:root[data-theme="light"] .org-profile-item dd { color: #34435e; }
+:root[data-theme="light"] .org-chip-value-row code,
+:root[data-theme="light"] .org-immutable-note code { color: #42327f; }
+:root[data-theme="light"] .org-header-band,
+:root[data-theme="light"] .org-form-actions { border-color: #e5e9f0; }
+
+/* Shared controls and states across every workspace route. */
+select { max-width: 100%; min-width: 0; }
+select, select option { color-scheme: inherit; }
+.ticket-sla-clock {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--surface-solid);
+}
+.ticket-sla-remaining { color: var(--ink); }
+.ticket-sla-paused-message { color: var(--amber); }
+.ticket-sla-clock > small { color: var(--ink-muted); }
+.app-loading, .loading-state, .empty-state, .error-state { color: var(--ink-muted); }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible,
+textarea:focus-visible { outline-color: var(--blue); }
+:root[data-theme="light"] .ticket-sla-clock {
+  color: #182238;
+  border-color: #cbd5e1;
+  background: #fff;
+}
+:root[data-theme="light"] .ticket-sla-remaining { color: #182238; }
+:root[data-theme="light"] .ticket-sla-paused-message { color: #854d0e; }
+:root[data-theme="light"] .ticket-sla-clock > small { color: #4c5a73; }
+
+/* Native selects keep their compact browser popup instead of custom viewport overlays. */
+select:not([multiple]) { appearance: auto; }
+select option { max-width: 100%; }
 :root[data-theme="light"] .tickets-table { color: #34435e; }
 :root[data-theme="light"] .tickets-table th { color: #65728a; background: #f4f6fa; }
 :root[data-theme="light"] .tickets-table td { border-color: #e5e9f0; }

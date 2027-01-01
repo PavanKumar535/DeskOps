@@ -42,6 +42,20 @@ export async function getPropertyBusinessHoursConfig(
   };
 }
 
+/** Returns null for legacy properties that have not configured a calendar. */
+export async function getOptionalPropertyBusinessHoursConfig(
+  propertyId: string | null | undefined,
+  organisationId: string,
+): Promise<BusinessHoursConfig | null> {
+  if (!propertyId) return null;
+  try {
+    return await getPropertyBusinessHoursConfig(propertyId, organisationId);
+  } catch (error) {
+    if (error instanceof Error && error.message === "Business hours are not configured for this property") return null;
+    throw error;
+  }
+}
+
 function getDateParts(date: Date, timezone: string) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
@@ -307,7 +321,10 @@ export function calculateBusinessMinutes(
     current = addDays(current.year, current.month, current.day, 1);
   }
 
-  return Math.floor(totalMinutes);
+  // Keep the fractional minute. SLA display needs second-level precision so a
+  // future deadline never appears expired merely because it is under one
+  // whole business minute away.
+  return totalMinutes;
 }
 
 export function calculateBusinessDueDate(
@@ -359,6 +376,55 @@ export function calculateBusinessDueDate(
       high = middle;
     } else {
       low = middle + 1;
+    }
+  }
+
+  return new Date(low * 60000);
+}
+
+/** Finds the latest clock start that contains the requested business minutes. */
+export function calculateBusinessStartDate(
+  end: Date,
+  requiredBusinessMinutes: number,
+  config: BusinessHoursConfig,
+): Date {
+  if (
+    !Number.isFinite(requiredBusinessMinutes) ||
+    requiredBusinessMinutes < 0
+  ) {
+    throw new Error("Invalid required business minutes");
+  }
+  if (!Number.isFinite(end.getTime())) {
+    throw new Error("Invalid end date");
+  }
+  if (requiredBusinessMinutes === 0) return new Date(end);
+
+  let high = Math.ceil(end.getTime() / 60000);
+  let span = 1440;
+  let low = high - span;
+
+  while (
+    calculateBusinessMinutes(new Date(low * 60000), end, config) <
+    requiredBusinessMinutes
+  ) {
+    span *= 2;
+    low = high - span;
+    if (span > 1440 * 3650) {
+      throw new Error("Could not calculate SLA start within 10 years");
+    }
+  }
+
+  // Business minutes decrease monotonically as the candidate start advances.
+  // Keep the latest start that still contains the complete requested duration.
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (
+      calculateBusinessMinutes(new Date(middle * 60000), end, config) >=
+      requiredBusinessMinutes
+    ) {
+      low = middle;
+    } else {
+      high = middle - 1;
     }
   }
 

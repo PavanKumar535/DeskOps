@@ -83,6 +83,9 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
 
     await expect(page.locator(".ticket-detail-view")).toBeVisible();
     await expect(page.locator(".ticket-title")).toHaveText(ticketTitle);
+    // Deliberately skew the browser wall clock from the Docker backend clock.
+    // Countdown progression must use a monotonic local elapsed-time baseline.
+    await page.clock.install({ time: new Date("2030-01-01T00:00:00.000Z") });
 
     // NEW -> TRIAGED
     await expect(page.locator(".status-new")).toBeVisible();
@@ -114,10 +117,34 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     await page.click(".btn-hold");
     await expect(page.locator(".status-on_hold")).toHaveText("ON_HOLD", { timeout: 10000 });
     await expect(page.locator(".btn-progress")).toHaveText("Resume Work");
+    await expect(page.getByRole("status").filter({ hasText: "PAUSED" })).toBeVisible();
+    await expect(page.getByText("SLA clock paused while ticket is on hold.")).toBeVisible();
+    const pausedRemaining = await page.locator(".ticket-sla-remaining").innerText();
+    await page.clock.fastForward(60_000);
+    await expect(page.locator(".ticket-sla-remaining")).toHaveText(pausedRemaining);
 
     // ON_HOLD -> IN_PROGRESS
+    const resumeResponsePromise = page.waitForResponse((response) =>
+      response.url().includes(`/api/v1/tickets/`) && response.url().endsWith("/status") && response.request().method() === "PATCH",
+    );
     await page.click(".btn-progress");
+    const resumeResponse = await resumeResponsePromise;
+    const resumeBody = await resumeResponse.json();
+    const resumedTicket = resumeBody?.data?.ticket;
+    expect(resumedTicket?.slaStatus).toBe("RUNNING");
+    expect(resumedTicket?.slaRemainingMs).toBeGreaterThan(0);
+    expect(new Date(resumedTicket.slaDeadline).getTime()).toBeGreaterThan(
+      new Date(resumedTicket.slaCalculatedAt).getTime(),
+    );
     await expect(page.locator(".status-in_progress")).toHaveText("IN_PROGRESS", { timeout: 10000 });
+    await expect(page.getByRole("status").filter({ hasText: "RUNNING" })).toBeVisible();
+    const resumedRemaining = await page.locator(".ticket-sla-remaining").innerText();
+    await page.clock.fastForward(3000);
+    await expect(page.locator(".ticket-sla-remaining")).not.toHaveText(resumedRemaining);
+    await page.reload();
+    await expect(page.locator(".status-in_progress")).toHaveText("IN_PROGRESS", { timeout: 10000 });
+    await expect(page.locator(".ticket-sla-remaining")).not.toHaveText("00:00:00 remaining");
+    await page.clock.setSystemTime(new Date(resumedTicket.slaCalculatedAt));
 
     // IN_PROGRESS -> RESOLVED
     await page.click(".btn-resolve");

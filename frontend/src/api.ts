@@ -144,6 +144,12 @@ export interface Ticket {
   attachments?: Attachment[];
   createdAt: string;
   updatedAt?: string;
+  slaStatus?: "RUNNING" | "PAUSED" | "STOPPED";
+  slaRemainingMs?: number | null;
+  slaCalculatedAt?: string;
+  slaStartedAt?: string | null;
+  slaDeadline?: string | null;
+  slaPausedAt?: string | null;
 }
 
 export interface HealthStatus {

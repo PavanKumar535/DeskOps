@@ -2,7 +2,7 @@
 import { Request, Response } from "express";
 import { timingSafeEqual } from "crypto";
 import prisma from "../lib/prisma";
-import { calculateSlaDeadline, syncTicketSlaJobs } from "../services/sla.service";
+import { calculateSlaDeadlineForProperty, syncTicketSlaJobs } from "../services/sla.service";
 import {
   UserRole,
   TicketStatus,
@@ -167,7 +167,7 @@ export async function inboundEmailController(
       }
 
       const now = new Date();
-      const slaDeadline = calculateSlaDeadline(now, TicketPriority.MEDIUM);
+      const slaDeadline = await calculateSlaDeadlineForProperty(now, TicketPriority.MEDIUM, unit.propertyId, organisationId);
 
       const ticket = await tx.ticket.create({
         data: {

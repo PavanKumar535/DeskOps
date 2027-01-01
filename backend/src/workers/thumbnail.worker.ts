@@ -104,6 +104,14 @@ export const thumbnailWorker = new Worker<ThumbnailJobData>(
   }
 );
 
+export async function stopThumbnailWorker(): Promise<void> {
+  try {
+    await thumbnailWorker.close();
+  } finally {
+    if (connection.status !== "end") connection.disconnect();
+  }
+}
+
 thumbnailWorker.on("error", (error: Error) => {
   const now = Date.now();
   if (now - lastWorkerRedisErrorLog > 30000) {

@@ -11,6 +11,12 @@ import {
 import { emitTicketChanged } from "../socket";
 import { TicketPriority, TicketStatus } from "../generated/prisma/enums";
 import {
+  calculateBusinessDueDate,
+  calculateBusinessMinutes,
+  calculateBusinessStartDate,
+  getOptionalPropertyBusinessHoursConfig,
+} from "./businessHours.service";
+import {
   SLA_WARNING_RATIO,
   DEFAULT_SLA_MINUTES_BY_PRIORITY,
   SlaThresholds,
@@ -46,6 +52,7 @@ export interface TicketSlaSnapshot {
   slaWarningSentAt: Date | null;
   slaEscalatedAt: Date | null;
   slaVersion: number;
+  propertyId?: string | null;
 }
 
 export interface ScheduleSlaResult {
@@ -67,6 +74,62 @@ export interface ExecuteSlaJobResult {
   ticketId: string;
   organisationId: string;
   slaVersion: number;
+}
+
+export function calculateBusinessSlaResumeWindow(
+  pausedAt: Date,
+  now: Date,
+  currentDeadline: Date,
+  priority: TicketPriority,
+  config: import("./businessHours.service").BusinessHoursConfig,
+): { slaStartedAt: Date; slaDeadline: Date } {
+  const remainingMinutes = calculateBusinessMinutes(pausedAt, currentDeadline, config);
+  const slaDeadline = calculateBusinessDueDate(now, remainingMinutes, config);
+  const totalMinutes = getSlaDurationMs(priority) / 60_000;
+  const slaStartedAt = calculateBusinessStartDate(slaDeadline, totalMinutes, config);
+  return { slaStartedAt, slaDeadline };
+}
+
+export async function calculateSlaDeadlineForProperty(
+  startedAt: Date,
+  priority: TicketPriority,
+  propertyId: string | null | undefined,
+  organisationId: string,
+): Promise<Date> {
+  const calendar = await getOptionalPropertyBusinessHoursConfig(propertyId, organisationId);
+  if (!calendar) return calculateSlaDeadline(startedAt, priority);
+  return calculateBusinessDueDate(startedAt, getSlaDurationMs(priority) / 60_000, calendar);
+}
+
+export function isBusinessSlaWindow(
+  startedAt: Date,
+  deadline: Date,
+  priority: TicketPriority,
+  config: import("./businessHours.service").BusinessHoursConfig,
+): boolean {
+  return calculateBusinessDueDate(startedAt, getSlaDurationMs(priority) / 60_000, config).getTime() === deadline.getTime();
+}
+
+export async function getTicketSlaDisplayState(
+  ticket: { status: TicketStatus; priority: TicketPriority; organisationId: string; propertyId?: string | null; slaStartedAt?: Date | null; slaDeadline?: Date | null; slaPausedAt?: Date | null },
+  now = new Date(),
+): Promise<{ slaStatus: "RUNNING" | "PAUSED" | "STOPPED"; slaRemainingMs: number | null; slaCalculatedAt: Date }> {
+  const slaStatus = ticket.status === TicketStatus.ON_HOLD || ticket.slaPausedAt
+    ? "PAUSED"
+    : ticket.status === TicketStatus.RESOLVED || ticket.status === TicketStatus.CLOSED
+      ? "STOPPED"
+      : "RUNNING";
+  if (!ticket.slaDeadline || !ticket.slaStartedAt) return { slaStatus, slaRemainingMs: null, slaCalculatedAt: now };
+  const reference = slaStatus === "PAUSED" ? ticket.slaPausedAt ?? now : now;
+  const calendar = await getOptionalPropertyBusinessHoursConfig(ticket.propertyId, ticket.organisationId);
+  const businessWindow = calendar && ticket.slaStartedAt && ticket.slaDeadline
+    ? isBusinessSlaWindow(ticket.slaStartedAt, ticket.slaDeadline, ticket.priority, calendar)
+    : false;
+  const slaRemainingMs = calendar
+    && businessWindow
+    ? calculateBusinessMinutes(reference, ticket.slaDeadline, calendar) * 60_000
+    : Math.max(0, ticket.slaDeadline.getTime() - reference.getTime());
+  return { slaStatus, slaRemainingMs, slaCalculatedAt: now };
 }
 
 function logSla(
@@ -286,10 +349,18 @@ export async function scheduleTicketSlaJobs(
     };
   }
 
+  const calendar = await getOptionalPropertyBusinessHoursConfig(ticket.propertyId, ticket.organisationId);
+  const businessHours = calendar && isBusinessSlaWindow(
+    ticket.slaStartedAt,
+    ticket.slaDeadline,
+    ticket.priority,
+    calendar,
+  ) ? calendar : undefined;
   const thresholds = calculateSlaThresholds(
     ticket.slaStartedAt,
     ticket.slaDeadline,
-    now
+    now,
+    businessHours,
   );
   const slaDeadlineIso = ticket.slaDeadline.toISOString();
 
@@ -446,6 +517,7 @@ export async function executeSlaJob(
       slaWarningSentAt: true,
       slaEscalatedAt: true,
       slaVersion: true,
+      propertyId: true,
     },
   });
 

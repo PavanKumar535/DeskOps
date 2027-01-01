@@ -4,12 +4,16 @@ import { initializeSocket } from "./socket";
 import prisma from "./lib/prisma";
 import { isWorkerModeEnabled } from "./lib/redis";
 import { closeSlaQueue } from "./queues/sla.queue";
+import { closeThumbnailQueue } from "./queues/thumbnail.queue";
+import { closeRateLimitConnection } from "./middleware/rateLimit";
 import { startSlaWorker, stopSlaWorker } from "./workers/sla.worker";
+
+let stopThumbnailWorker: (() => Promise<void>) | null = null;
 
 // Start embedded BullMQ workers only when Redis is configured or worker mode is enabled
 if (isWorkerModeEnabled()) {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  require("./workers/thumbnail.worker");
+  stopThumbnailWorker = require("./workers/thumbnail.worker").stopThumbnailWorker;
   startSlaWorker();
 }
 
@@ -31,15 +35,16 @@ async function shutdown(signal: string): Promise<void> {
   shuttingDown = true;
   console.log(`Received ${signal}; shutting down DeskOps server gracefully...`);
 
+  // Socket.IO owns closing the attached HTTP server. Calling httpServer.close()
+  // separately races that close and can leave shutdown waiting on competing callbacks.
+  await new Promise<void>((resolve) => io.close(() => resolve()));
+
   await Promise.allSettled([
     stopSlaWorker(),
+    stopThumbnailWorker?.() ?? Promise.resolve(),
     closeSlaQueue(),
-    new Promise<void>((resolve) => {
-      io.close(() => resolve());
-    }),
-    new Promise<void>((resolve) => {
-      httpServer.close(() => resolve());
-    }),
+    closeThumbnailQueue(),
+    closeRateLimitConnection(),
     prisma.$disconnect(),
   ]);
 

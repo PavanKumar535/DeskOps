@@ -75,3 +75,8 @@ export function rateLimit(bucket: string, limit: number, windowMs: number) {
     return next();
   };
 }
+
+/** Closes the shared Redis client during API server shutdown. */
+export function closeRateLimitConnection(): void {
+  if (redis.status !== "end") redis.disconnect();
+}
