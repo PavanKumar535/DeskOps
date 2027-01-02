@@ -94,12 +94,19 @@ export function RoutingRules({ token, userRole }: { token: string; userRole: str
       apiRequest<{ pages: OnCallPageItem[] }>("/api/v1/on-call/pages", {}, token),
     ]);
 
-    if (rulesRes.success && rulesRes.data) setRules(rulesRes.data.rules);
-    else setError(rulesRes.error || "Failed to load routing rules");
+    if (rulesRes.success && rulesRes.data) {
+      setRules(Array.isArray(rulesRes.data.rules) ? rulesRes.data.rules : []);
+    } else setError(rulesRes.error || "Failed to load routing rules");
 
-    if (teamsRes.success && teamsRes.data) setTeams(teamsRes.data.teams.filter((t) => t.isActive));
-    if (propsRes.success && propsRes.data) setProperties(propsRes.data.properties);
-    if (pagesRes.success && pagesRes.data) setOnCallPages(pagesRes.data.pages);
+    if (teamsRes.success && teamsRes.data && Array.isArray(teamsRes.data.teams)) {
+      setTeams(teamsRes.data.teams.filter((t) => t.isActive));
+    }
+    if (propsRes.success && propsRes.data && Array.isArray(propsRes.data.properties)) {
+      setProperties(propsRes.data.properties);
+    }
+    if (pagesRes.success && pagesRes.data && Array.isArray(pagesRes.data.pages)) {
+      setOnCallPages(pagesRes.data.pages);
+    }
     setLoading(false);
   }, [token]);
 
