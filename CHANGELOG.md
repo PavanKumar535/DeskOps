@@ -8,6 +8,12 @@ Baseline `main` commit: `f2f4f6e` (CI Run `#53144599637`: `success`).
 Tag `v2.0.0` is **pending** release gate sign-off (see `docs/devops/release-checklist.md`).
 
 ### Added
+- **Phase 2 Application Features (`FR-2.04`, `FR-2.05`, `FR-2.07`, `CR-2`):**
+  - Added `RoutingRule`, `SatisfactionSurvey`, and `OnCallPage` Prisma models + `User.isOnCall` via additive migration `20270102180000_phase2_routing_surveys_paging` (`14/14` migrations).
+  - Implemented JSON routing rules CRUD + priority-ordered auto-routing (`FR-2.04`) and non-mutating dry-run tester (`FR-2.05`) in `routing.service.ts` / `RoutingRules.tsx`.
+  - Implemented signed, single-use satisfaction survey issuance on `resolveTicket` (`FR-2.07`) with `/api/v1/surveys/:token`, `#survey?token=...` UI (`SatisfactionSurvey.tsx`), and `TicketDetail.tsx` status display.
+  - Implemented `CR-2` 22:00–07:00 quiet-hours urgent paging (`oncall.service.ts`, BullMQ worker `urgent-oncall-page`, `idempotencyKey` duplicate protection, `/api/v1/on-call/pages` log).
+  - Added `backend/tests/phase2Features.test.ts` (`6/6` passed; full suite `18/18` files, `205/205` tests passed).
 - **Cursor-Based Ticket Pagination & Performance Indexes (`NFR-04`, `NFR-05`):**
   - Added Zod-validated `listTicketsQuerySchema` (`limit` default `25`, max `100`, `cursor`, `status`, `priority`, `search`, `sortOrder`) on `GET /api/v1/tickets`, returning `{ tickets, pagination: { limit, hasMore, nextCursor } }` without exposing `replyToken`.
   - Added additive migration `20270102150000_ticket_list_pagination_indexes` with composite indexes matching `(organisationId, createdAt DESC, id DESC)`, `(organisationId, propertyId, createdAt DESC, id DESC)`, and `(organisationId, status, createdAt DESC, id DESC)`.

@@ -30,6 +30,9 @@ import {
 } from "./sla.service";
 import { getOptionalPropertyBusinessHoursConfig } from "./businessHours.service";
 import { lockAndSelectTeamTechnician } from "./assignment.service";
+import { matchRoutingRuleInTransaction } from "./routing.service";
+import { issueSatisfactionSurveyForTicket } from "./survey.service";
+import { dispatchUrgentOnCallPage, isInQuietHours } from "./oncall.service";
 
 export interface ServiceError extends Error {
   statusCode: number;
@@ -203,9 +206,50 @@ export async function createTicket(
       }
     }
 
-    const priority =
+    let priority =
       (input.priority as TicketPriority) || TicketPriority.MEDIUM;
+    let matchedRoutingRule: { id: string; name: string } | null = null;
+
+    // FR-2.04: Evaluate JSON routing rules when caller did not explicitly specify team/strategy
+    if (!input.teamId && !requestedStrategy) {
+      const routingOutcome = await matchRoutingRuleInTransaction(tx, organisationId, {
+        category: input.category || "General",
+        priority,
+        propertyId: input.propertyId,
+        propertyName: property.name,
+      });
+
+      if (routingOutcome.matched && routingOutcome.matchedRule && routingOutcome.proposedActions) {
+        matchedRoutingRule = {
+          id: routingOutcome.matchedRule.id,
+          name: routingOutcome.matchedRule.name,
+        };
+        if (routingOutcome.proposedActions.priority) {
+          priority = routingOutcome.proposedActions.priority as TicketPriority;
+        }
+        if (routingOutcome.proposedActions.assignToTeamId) {
+          const teamStrategy =
+            routingOutcome.proposedActions.assignmentStrategy ?? "ROUND_ROBIN";
+          try {
+            const selection = await lockAndSelectTeamTechnician(
+              tx,
+              organisationId,
+              routingOutcome.proposedActions.assignToTeamId,
+              teamStrategy
+            );
+            validatedTeamId = selection.team.id;
+            selectedTechnician = selection.selected;
+            activeTicketCount = selection.activeTicketCount;
+          } catch {
+            // Keep ticket creation resilient if matched team currently has no eligible technicians
+            validatedTeamId = routingOutcome.proposedActions.assignToTeamId;
+          }
+        }
+      }
+    }
+
     const now = new Date();
+    const quietHours = isInQuietHours(now, property.timezone);
     const slaDeadline = await calculateSlaDeadlineForProperty(now, priority, input.propertyId, organisationId);
     const initialStatus = selectedTechnician
       ? TicketStatus.ASSIGNED
@@ -255,11 +299,33 @@ export async function createTicket(
           slaDeadline: slaDeadline.toISOString(),
           slaVersion: 1,
           ...(validatedTeamId ? { teamId: validatedTeamId } : {}),
+          ...(quietHours && priority !== TicketPriority.URGENT
+            ? { quietHoursDeferred: true, propertyTimezone: property.timezone }
+            : {}),
         },
       },
     });
 
-    if (selectedTechnician && requestedStrategy) {
+    if (matchedRoutingRule) {
+      await tx.ticketEvent.create({
+        data: {
+          organisationId,
+          ticketId: ticket.id,
+          actorId: actor.id,
+          eventType: "ROUTING_RULE_MATCHED",
+          description: `Auto-routed by rule "${matchedRoutingRule.name}"`,
+          metadata: {
+            ruleId: matchedRoutingRule.id,
+            ruleName: matchedRoutingRule.name,
+            teamId: validatedTeamId,
+            priority,
+          },
+        },
+      });
+    }
+
+    if (selectedTechnician && (requestedStrategy || matchedRoutingRule)) {
+      const effectiveStrategy = requestedStrategy ?? "ROUTING_RULE";
       await tx.ticketEvent.create({
         data: {
           organisationId,
@@ -268,9 +334,9 @@ export async function createTicket(
           eventType: "TICKET_ASSIGNED",
           previousStatus: TicketStatus.NEW,
           newStatus: TicketStatus.ASSIGNED,
-          description: `Ticket auto-assigned (${requestedStrategy}) to ${selectedTechnician.name} (${selectedTechnician.email})`,
+          description: `Ticket auto-assigned (${effectiveStrategy}) to ${selectedTechnician.name} (${selectedTechnician.email})`,
           metadata: {
-            strategy: requestedStrategy,
+            strategy: effectiveStrategy,
             teamId: validatedTeamId,
             technicianId: selectedTechnician.technicianId,
             ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
@@ -286,7 +352,7 @@ export async function createTicket(
           entityType: "Ticket",
           entityId: ticket.id,
           newValues: {
-            strategy: requestedStrategy,
+            strategy: effectiveStrategy,
             teamId: validatedTeamId,
             assignedToId: selectedTechnician.technicianId,
             ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
@@ -295,12 +361,25 @@ export async function createTicket(
       });
     }
 
-    return ticket;
+    return { ticket, quietHours, propertyTimezone: property.timezone, createdAt: now };
   });
 
-  await syncTicketSlaJobs(createdTicket);
+  await syncTicketSlaJobs(createdTicket.ticket);
 
-  return createdTicket;
+  // CR-2: Urgent tickets raised between 22:00 and 07:00 page the on-call technician
+  if (
+    createdTicket.ticket.priority === TicketPriority.URGENT &&
+    createdTicket.quietHours
+  ) {
+    await dispatchUrgentOnCallPage({
+      ticketId: createdTicket.ticket.id,
+      organisationId,
+      windowTimezone: createdTicket.propertyTimezone,
+      raisedAtIso: createdTicket.createdAt.toISOString(),
+    });
+  }
+
+  return createdTicket.ticket;
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1145,7 +1224,22 @@ export async function resolveTicket(
     previousSlaVersion,
   });
 
-  return updated;
+  let surveyToken: string | null = null;
+  try {
+    const issued = await issueSatisfactionSurveyForTicket({
+      ticketId: updated.id,
+      organisationId,
+      recipientId: updated.createdById,
+    });
+    surveyToken = issued.token;
+  } catch (err: any) {
+    console.warn("[Survey] Failed to issue satisfaction survey:", err?.message || err);
+  }
+
+  return {
+    ...updated,
+    ...(surveyToken ? { surveyToken } : {}),
+  };
 }
 
 /**
@@ -1248,7 +1342,22 @@ export async function closeTicket(
     previousSlaVersion,
   });
 
-  return updated;
+  let surveyToken: string | null = null;
+  try {
+    const issued = await issueSatisfactionSurveyForTicket({
+      ticketId: updated.id,
+      organisationId,
+      recipientId: updated.createdById,
+    });
+    surveyToken = issued.token;
+  } catch (err: any) {
+    console.warn("[Survey] Failed to issue satisfaction survey:", err?.message || err);
+  }
+
+  return {
+    ...updated,
+    ...(surveyToken ? { surveyToken } : {}),
+  };
 }
 
 /**

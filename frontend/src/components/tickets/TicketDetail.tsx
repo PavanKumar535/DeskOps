@@ -53,6 +53,13 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
   const [triageCategory, setTriageCategory] = useState("");
 
   const [showResolveModal, setShowResolveModal] = useState(false);
+  const [issuedSurveyToken, setIssuedSurveyToken] = useState<string | null>(null);
+  const [surveyStatus, setSurveyStatus] = useState<{
+    exists: boolean;
+    submitted: boolean;
+    rating?: number | null;
+    comment?: string | null;
+  } | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState("");
 
   const [showReopenModal, setShowReopenModal] = useState(false);
@@ -418,6 +425,10 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
       );
 
       if (res.success && res.data?.ticket) {
+        const resolvedTicket = res.data.ticket as Ticket & { surveyToken?: string };
+        if (resolvedTicket.surveyToken) {
+          setIssuedSurveyToken(resolvedTicket.surveyToken);
+        }
         setSuccessMessage("Ticket resolved successfully!");
         setShowResolveModal(false);
         setResolutionNotes("");
@@ -564,6 +575,25 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
       setActionLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!ticket || (ticket.status !== "RESOLVED" && ticket.status !== "CLOSED")) {
+      return;
+    }
+    let active = true;
+    void apiRequest<{ survey: { exists: boolean; submitted: boolean; rating?: number | null; comment?: string | null } }>(
+      `/api/v1/tickets/${ticketId}/survey`,
+      {},
+      token
+    ).then((res) => {
+      if (active && res.success && res.data?.survey) {
+        setSurveyStatus(res.data.survey);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [ticket, ticketId, token]);
 
   if (loading) {
     return (
@@ -781,6 +811,30 @@ export const TicketDetail: React.FC<TicketDetailProps> = ({
               <div>
                 Closed:{" "}
                 <strong>{new Date(ticket.closedAt).toLocaleString()}</strong>
+              </div>
+            )}
+
+            {(ticket.status === "RESOLVED" || ticket.status === "CLOSED") && surveyStatus?.exists && (
+              <div>
+                Satisfaction Survey:{" "}
+                {surveyStatus.submitted ? (
+                  <strong>
+                    {surveyStatus.rating}/5 ★
+                    {surveyStatus.comment ? ` — "${surveyStatus.comment}"` : ""}
+                  </strong>
+                ) : (
+                  <span>
+                    Pending feedback
+                    {issuedSurveyToken && (
+                      <>
+                        {" · "}
+                        <a href={`#survey?token=${encodeURIComponent(issuedSurveyToken)}`}>
+                          Open survey link →
+                        </a>
+                      </>
+                    )}
+                  </span>
+                )}
               </div>
             )}
 

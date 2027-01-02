@@ -16,6 +16,7 @@ import { CreateTicketModal } from "./tickets/CreateTicketModal";
 import { InvitationsManagement, UsersManagement } from "./AdminManagement";
 import { BusinessCalendar } from "./BusinessCalendar";
 import { OrganisationManagement } from "./OrganisationManagement";
+import { RoutingRules } from "./RoutingRules";
 
 interface DashboardProps {
   user: User;
@@ -352,6 +353,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
             aria-label="Organisation" title="Organisation" onClick={() => setMobileNavOpen(false)}>
             <span>⌑</span><b>Organisation</b>
           </a>
+          {(user.role === "ORG_ADMIN" || user.role === "STAFF") && (
+            <a href="#routing-rules" className={activeSection === "#routing-rules" ? "active" : undefined}
+              aria-current={activeSection === "#routing-rules" ? "location" : undefined}
+              aria-label="Routing and paging" title="Routing and paging" onClick={() => setMobileNavOpen(false)}>
+              <span>⇄</span><b>Routing &amp; paging</b>
+            </a>
+          )}
           {user.role === "ORG_ADMIN" && (
             <>
               <a href="#users" className={activeSection.startsWith("#users") ? "active" : undefined}
@@ -542,7 +550,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </p>
             </div>
             <span className="badge badge-tenant">Isolated</span>
-            {user.role === "ORG_ADMIN" && (
+            {(user.role === "ORG_ADMIN" || user.role === "STAFF") && (
+            <a href="#routing-rules" className={activeSection === "#routing-rules" ? "active" : undefined}
+              aria-current={activeSection === "#routing-rules" ? "location" : undefined}
+              aria-label="Routing and paging" title="Routing and paging" onClick={() => setMobileNavOpen(false)}>
+              <span>⇄</span><b>Routing &amp; paging</b>
+            </a>
+          )}
+          {user.role === "ORG_ADMIN" && (
               <button className="btn-secondary" onClick={testCrossTenantIsolation}
                 disabled={testingCrossTenant}>
                 {testingCrossTenant ? "Checking…" : "Check missing-resource response"}
@@ -551,6 +566,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
             )}
           </section>
         </div>
+
+        {(user.role === "ORG_ADMIN" || user.role === "STAFF") && (
+          <RoutingRules token={token} userRole={user.role} />
+        )}
 
         {user.role === "ORG_ADMIN" && (
           <>

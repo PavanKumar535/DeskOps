@@ -28,16 +28,17 @@
 | **Backend TypeScript Build** | `backend`: `npm run build` | **PASS** (`Exit Code 0`) |
 | **Frontend Production Build** | `frontend`: `npm run build` | **PASS** (`349ms`, `Exit Code 0`) |
 | **Frontend ESLint** | `frontend`: `npm run lint` | **PASS** (`Exit Code 0`) |
-| **Complete Backend Test Suite** | `backend`: `npm test` (`vitest run --no-file-parallelism`) | **PASS — 17/17 files, 199/199 tests** (`37.44s`, `Exit Code 0`) |
-| **Live BullMQ Worker Recovery (`SIGKILL`)** | `backend`: `node scripts/verify-worker-recovery.mjs` | **PASS** (`WORKER_REC_EXIT=0`, `0` lost, `0` duplicates, terminal & tenant guards intact) |
-| **k6 50-VU Load Test (90s)** | `grafana/k6:latest` (`deskops-load-test.js`) | **PASS (`K6_FINAL_EXIT=0`) — `6/6` thresholds passed, `165.76 req/s`, `0.00%` errors, overall P95 `277.09ms`** |
+| **Complete Backend Test Suite** | `backend`: `npm test` (`vitest run --no-file-parallelism`) | **PASS — 18/18 files, 205/205 tests** (`36.19s`, `Exit Code 0`) |
+| **Live BullMQ Worker Recovery (`SIGKILL`)** | `backend`: `node scripts/verify-worker-recovery.mjs` | **PASS** (`REC_EXIT=0`, `0` lost, `0` duplicates, terminal & tenant guards intact) |
+| **k6 50-VU Load Test (90s)** | `grafana/k6:latest` (`deskops-load-test.js`) | **PASS (`K6_PHASE2_EXIT=0`) — `6/6` thresholds passed, `161.07 req/s`, `0.00%` errors, overall P95 `255.95ms`** |
 | **OWASP ZAP Baseline (Backend)** | `ghcr.io/zaproxy/zaproxy:stable` (`:5001/docs`) | **PASS: 61 · WARN: 7 · FAIL: 0** |
 | **OWASP ZAP Baseline (Frontend)** | `ghcr.io/zaproxy/zaproxy:stable` (`:5173/`) | **PASS: 60 · WARN: 8 · FAIL: 0** |
 
-### Breakdown of All 17 Backend Test Files (`199 / 199 Passed`)
+### Breakdown of All 18 Backend Test Files (`205 / 205 Passed`)
 
 | Test File | Tests | Status |
 |---|---:|---|
+| `tests/phase2Features.test.ts` *(new — FR-2.04 routing rules, FR-2.05 dry-run, FR-2.07 signed single-use survey, CR-2 22:00–07:00 urgent paging)* | 6 | **PASS** |
 | `tests/api.test.ts` *(updated cross-tenant listing tests for pagination)* | 30 | **PASS** |
 | `tests/ticketPagination.test.ts` *(new — default/custom/max limit, cursor walk w/ timestamp ties, empty, invalid cursor, filters/sort, auth, tenant & FR-1.08 isolation)* | 9 | **PASS** |
 | `tests/slaIntegration.test.ts` *(live BullMQ delayed execution)* | 4 | **PASS** |

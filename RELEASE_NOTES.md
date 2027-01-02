@@ -16,6 +16,9 @@
 
 | Feature / PR | Summary | Requirement |
 |---|---|---|
+| **JSON Routing Rules & Dry-Run Tester** *(this branch)* | `RoutingRule` model, `/api/v1/routing-rules` CRUD + `/dry-run`, priority-ordered JSON condition matching & auto-routing on ticket creation, `RoutingRules.tsx` UI | `FR-2.04`, `FR-2.05` |
+| **Satisfaction Survey (Signed Single-Use Token)** *(this branch)* | `SatisfactionSurvey` model, automatic token issuance on `resolveTicket`, public `/api/v1/surveys/:token` + `#survey?token=...` UI, atomic single-use `409` guard | `FR-2.07` |
+| **Urgent Night Paging (22:00–07:00)** *(this branch)* | `OnCallPage` model, timezone-aware `isInQuietHours`, BullMQ idempotent `urgent-oncall-page` job (`cr2-page_...` key), `/api/v1/on-call/pages` log | `CR-2` |
 | **Cursor Pagination & Query Optimization** *(this branch)* | Cursor-based `GET /api/v1/tickets` (`limit=25` default, `100` max, filters/sort, omits `replyToken`), 3 additive composite indexes, `DB_POOL_MAX` pool tuning, single-query SQL joins for list/detail/events | `NFR-04`, `NFR-05` |
 | **SLA Delayed Jobs** (PRs `#15`, `#18`) | BullMQ `ticket-sla` queue/worker scheduling 75% warning & 100% escalation jobs with versioned invalidation, retries with exponential backoff, and graceful shutdown | `FR-2.03` |
 | **SLA Pause & Resume + Manual Deadline API** (PR `#22`) | Pauses SLA clock on `ON_HOLD`, restores remaining time on resume, adds `PATCH /api/v1/tickets/:id/sla` | `FR-2.02` |
@@ -39,7 +42,7 @@
 ## 4. Testing Results
 Full report: [`docs/devops/testing-report.md`](./docs/devops/testing-report.md)
 - **GitHub Actions CI (`main` `f2f4f6e`, `#53144599637`):** `4/4` jobs green.
-- **Local Full Automated Suite (Docker PostgreSQL 16 + Redis 7):** **17/17 backend test files, 199/199 tests PASSED** (`37.44s`), `13/13` Prisma migrations up to date, `prisma validate` ✅, `backend build` ✅, `frontend build` ✅ (`349ms`), `frontend lint` ✅.
+- **Local Full Automated Suite (Docker PostgreSQL 16 + Redis 7):** **18/18 backend test files, 205/205 tests PASSED** (`36.19s`), `14/14` Prisma migrations up to date, `prisma validate` ✅, `backend build` ✅, `frontend build` ✅ (`653ms`), `frontend lint` ✅.
 
 ---
 
@@ -70,9 +73,9 @@ Full report: [`docs/devops/worker-recovery-report.md`](./docs/devops/worker-reco
 ---
 
 ## 8. Known Limitations & Remaining Release Gates
-1. Unimplemented Phase 2 PRD items on `main`: `FR-2.04`, `FR-2.05`, `FR-2.07`, `FR-2.08` (Team Workspace blocked), `CR-2`.
+1. `FR-2.08` (Phase 2 client-specific rule from LogicVeda Team Workspace `"Your client"`) is blocked pending authenticated Team Workspace access.
 2. Staging Render PostgreSQL unreachable (`503 /ready`) and `REDIS_URL` unset (`workerModeEnabled: false`).
-3. Production Render services/credentials not yet provisioned.
+3. Production Render services/credentials not yet provisioned; updated Phase 2 demo + feedback videos pending recording/upload.
 4. `mysql2` transitive advisory under `prisma@7.10.1` CLI (unused on PostgreSQL; requires major `prisma@8.0.2` upgrade).
 
 ---

@@ -119,7 +119,8 @@ type TicketChangeAction =
   | "comment_added"
   | "sla_warning"
   | "sla_escalated"
-  | "sla_updated";
+  | "sla_updated"
+  | "on_call_paged";
 
 export function emitTicketChanged(
   organisationId: string,

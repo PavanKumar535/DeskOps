@@ -116,6 +116,19 @@ vi.mock("../src/services/assignment.service", () => ({
   lockAndSelectTeamTechnician: vi.fn(),
 }));
 
+vi.mock("../src/services/routing.service", () => ({
+  matchRoutingRuleInTransaction: vi.fn(async () => ({ matched: false })),
+}));
+
+vi.mock("../src/services/survey.service", () => ({
+  issueSatisfactionSurveyForTicket: vi.fn(async () => ({ survey: null, token: null })),
+}));
+
+vi.mock("../src/services/oncall.service", () => ({
+  dispatchUrgentOnCallPage: vi.fn(async () => ({ queued: false })),
+  isInQuietHours: vi.fn(() => false),
+}));
+
 import {
   closeTicket,
   createTicket,

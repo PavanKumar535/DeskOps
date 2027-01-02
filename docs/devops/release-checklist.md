@@ -16,9 +16,9 @@
 - [x] Local Docker Compose PostgreSQL 16 + Redis 7 + Backend + Frontend running and healthy.
 - [x] `prisma validate`, `prisma generate`, and `prisma migrate deploy` (`13/13` migrations up to date).
 - [x] `backend npm run build`, `frontend npm run build`, and `frontend npm run lint` passed.
-- [x] Complete backend suite passed locally against Docker PostgreSQL + Redis (**17/17 files, 199/199 tests**).
-- [x] Live BullMQ worker `SIGKILL` recovery test passed (`verify-worker-recovery.mjs`, `WORKER_REC_EXIT=0`).
-- [x] **k6 NFR-05 Latency Thresholds PASSED (`K6_FINAL_EXIT=0`):** 50 VUs, 90s, `14,976` reqs, `165.76 req/s`, `0.00%` error rate, `/tickets` P95 `295.56ms`, `/tickets/:id` P95 `293.11ms`, `/organisation` P95 `248.85ms`, overall P95 `277.09ms`.
+- [x] Complete backend suite passed locally against Docker PostgreSQL + Redis (**18/18 files, 205/205 tests**).
+- [x] Live BullMQ worker `SIGKILL` recovery test passed (`verify-worker-recovery.mjs`, `REC_EXIT=0`).
+- [x] **k6 NFR-05 Latency Thresholds PASSED (`K6_PHASE2_EXIT=0`):** 50 VUs, 90s, `14,541` reqs, `161.07 req/s`, `0.00%` error rate, `/tickets` P95 `281.32ms`, `/tickets/:id` P95 `260.27ms`, `/organisation` P95 `212.29ms`, overall P95 `255.95ms`.
 - [x] OWASP ZAP passive baseline scans passed (`0` High/Fail on both backend and frontend).
 - [x] Safe DevOps security hardening applied (`/health/db` sanitization, `errorHandler.ts` prod 500 sanitization, `CORS_ORIGIN` wildcard fix, `render.yaml` frontend headers).
 - [x] **Dependency Advisories Triaged:** Non-breaking `npm audit fix --omit=dev` resolved `cross-spawn` (`7.0.6 -> 7.1.2`) and `ws` (`8.23.1`/`8.21.3 -> 8.23.4`). Frontend production audit: `0` vulnerabilities. Backend production audit: `0` critical, `2` high (`mysql2 <=3.24.6` via `prisma@7.10.1` CLI — non-exploitable on PostgreSQL; requires breaking `prisma@8.0.2` upgrade, tracked post-v2.0.0).
@@ -29,12 +29,12 @@
 - [x] `FR-2.01` (partial): Business-hours calendar, holidays, shutdown windows (`businessHours.service.ts`, PR `#21`).
 - [x] `FR-2.02`: SLA clock pause/resume on `ON_HOLD` (PR `#22`).
 - [x] `FR-2.03`: BullMQ delayed 75% warning & 100% escalation jobs with versioned rescheduling (PRs `#15`, `#18`).
-- [ ] `FR-2.04`: JSON routing rules engine & storage.
-- [ ] `FR-2.05`: Routing rule dry-run tester UI/API.
+- [x] `FR-2.04`: JSON routing rules engine & storage (`RoutingRule` model, `/api/v1/routing-rules`, `RoutingRules.tsx`).
+- [x] `FR-2.05`: Routing rule dry-run tester UI/API (`/api/v1/routing-rules/dry-run`, `RoutingRules.tsx`).
 - [x] `FR-2.06`: Round-robin and least-loaded team auto-assignment (PR `#19`).
-- [ ] `FR-2.07`: Satisfaction survey with signed single-use token.
-- [ ] `FR-2.08`: Phase 2 Team Workspace client-specific rule.
-- [ ] `CR-2`: Urgent tickets raised 22:00–07:00 page on-call technician; non-urgent wait for business hours.
+- [x] `FR-2.07`: Satisfaction survey with signed single-use token (`SatisfactionSurvey` model, `/api/v1/surveys/:token`, `SatisfactionSurvey.tsx`).
+- [ ] `FR-2.08`: Phase 2 Team Workspace client-specific rule (blocked: Team Workspace access unavailable).
+- [x] `CR-2`: Urgent tickets raised 22:00–07:00 page on-call technician (`OnCallPage` model, `oncall.service.ts`, BullMQ worker idempotency, `RoutingRules.tsx` log); non-urgent wait for business hours.
 
 ### Documentation & API
 - [x] `RELEASE_NOTES.md`, `CHANGELOG.md`, and all `docs/devops/*.md` reports updated with genuine before/after evidence.
