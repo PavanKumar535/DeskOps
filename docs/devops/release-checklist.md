@@ -21,7 +21,7 @@
 - [x] **k6 NFR-05 Latency Thresholds PASSED (`K6_FINAL_EXIT=0`):** 50 VUs, 90s, `14,976` reqs, `165.76 req/s`, `0.00%` error rate, `/tickets` P95 `295.56ms`, `/tickets/:id` P95 `293.11ms`, `/organisation` P95 `248.85ms`, overall P95 `277.09ms`.
 - [x] OWASP ZAP passive baseline scans passed (`0` High/Fail on both backend and frontend).
 - [x] Safe DevOps security hardening applied (`/health/db` sanitization, `errorHandler.ts` prod 500 sanitization, `CORS_ORIGIN` wildcard fix, `render.yaml` frontend headers).
-- [ ] **Dependency Advisories:** Run `npm audit fix` for `cross-spawn` (critical) and `ws` (high) in `backend/` and `frontend/`, verify CI passes.
+- [x] **Dependency Advisories Triaged:** Non-breaking `npm audit fix --omit=dev` resolved `cross-spawn` (`7.0.6 -> 7.1.2`) and `ws` (`8.23.1`/`8.21.3 -> 8.23.4`). Frontend production audit: `0` vulnerabilities. Backend production audit: `0` critical, `2` high (`mysql2 <=3.24.6` via `prisma@7.10.1` CLI — non-exploitable on PostgreSQL; requires breaking `prisma@8.0.2` upgrade, tracked post-v2.0.0).
 - [ ] **Phase 2 Client Rule (`FR-2.08`):** Confirm actual Phase 2 rule from LogicVeda Team Workspace (`"Your client"`) and add dedicated automated test.
 - [ ] **GitHub PR & CI:** Authenticate `gh auth login`, push `chore/devops-v2-release-readiness`, open PR into `main`, and verify CI passes.
 
@@ -38,7 +38,7 @@
 
 ### Documentation & API
 - [x] `RELEASE_NOTES.md`, `CHANGELOG.md`, and all `docs/devops/*.md` reports updated with genuine before/after evidence.
-- [ ] Update `backend/src/docs/openapi.json` to document cursor pagination query params & bump version from `1.0.0` to `2.0.0` prior to final release.
+- [x] Updated `backend/src/docs/openapi.json` and `docs.routes.ts` to version `2.0.0` and documented `GET /api/v1/tickets` cursor pagination parameters & response schemas (`docs.test.ts` `3/3` passed).
 
 ---
 

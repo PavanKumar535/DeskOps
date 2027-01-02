@@ -28,12 +28,16 @@ Tag `v2.0.0` is **pending** release gate sign-off (see `docs/devops/release-chec
 - **Verified k6 50-VU improvement:** Throughput `44.93 → 165.76 req/s` (`3.69×`), `/tickets` P95 `2.50s → 295.56ms`, `/tickets/:id` P95 `2.59s → 293.11ms`, `/organisation` P95 `870.27ms → 248.85ms`, overall P95 `2.15s → 277.09ms` (`K6_FINAL_EXIT=0`, `0.00%` error rate).
 
 ### Fixed
+- **Dependency Security Advisories (`npm audit fix --omit=dev`):**
+  - Updated `backend/package-lock.json`: `cross-spawn` `7.0.6 -> 7.1.2` (critical) and `ws` `8.23.1 -> 8.23.4` (high).
+  - Updated `frontend/package-lock.json`: `ws` `8.21.3 -> 8.23.4` and `engine.io-client` `6.6.8 -> 6.6.9` (`0` frontend production vulnerabilities remaining).
+- **OpenAPI 2.0.0 Alignment:** Updated `backend/src/docs/openapi.json`, `docs.routes.ts`, and `docs.test.ts` to version `2.0.0` with `GET /api/v1/tickets` cursor pagination parameters (`limit`, `cursor`, `status`, `priority`, `search`, `sortOrder`) and response/error schemas.
 - **Security Hardening:** Sanitized `/health/db` error leak, suppressed prod `500` raw `err.message`, tightened wildcard `CORS_ORIGIN` + `credentials`, added static frontend security headers in `render.yaml`, and redacted dev JWTs from k6 summary JSONs.
 - **Cross-Tenant Listing Test Compatibility:** Updated `backend/tests/api.test.ts` listing checks to query with `?search=` so seeded tickets are validated reliably under default `limit=25` pagination.
 - **Phase 1 Known Issues:** PR `#12` (`ISS-05`, `ISS-06`, `ISS-07`), PR `#17` (seed CLI hang), PR `#18` (`slaVersion` concurrency), PR `#19` (availability flag).
 
 ### Known Gaps / Release Blockers
-- `npm audit --omit=dev` advisories (`cross-spawn` critical, `ws` high) pending `npm audit fix` + CI verification.
+- Backend `npm audit --omit=dev` retains `2` high advisories on `mysql2 <=3.24.6` (transitive via `prisma@7.10.1` CLI; unused on PostgreSQL; requires breaking `prisma@8.0.2` upgrade).
 - Missing Phase 2 PRD items on `main`: `FR-2.04`, `FR-2.05`, `FR-2.07`, `FR-2.08` (Team Workspace blocked), `CR-2`.
 - Staging Render PostgreSQL unreachable (`503 /ready`) and `REDIS_URL` unconfigured; production Render services not yet provisioned.
 

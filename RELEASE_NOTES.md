@@ -65,16 +65,15 @@ Full report: [`docs/devops/worker-recovery-report.md`](./docs/devops/worker-reco
 - **Report Link:** [`docs/devops/zap-security-report.md`](./docs/devops/zap-security-report.md)
 - **Backend ZAP Baseline (`:5001/docs`):** `PASS: 61 · WARN: 7 · FAIL: 0`.
 - **Frontend ZAP Baseline (`:5173/`):** `PASS: 60 · WARN: 8 · FAIL: 0`.
-- **Open Items:** `npm audit --omit=dev` (`4` backend: `cross-spawn` critical, `ws` high, `mysql2` high via Prisma CLI; `2` frontend: `ws` high).
+- **Dependency Audit (`npm audit --omit=dev`):** Resolved `cross-spawn` (`7.0.6 -> 7.1.2`, critical) and `ws` (`8.23.1`/`8.21.3 -> 8.23.4`, high). Frontend has `0` production vulnerabilities; backend has `0` critical and `2` high (`mysql2 <=3.24.6` via `prisma@7.10.1` CLI — unused on PostgreSQL, deferred to Prisma 8 upgrade).
 
 ---
 
 ## 8. Known Limitations & Remaining Release Gates
-1. `npm audit` advisories (`cross-spawn`, `ws`) require `npm audit fix` + CI verification.
-2. Unimplemented Phase 2 PRD items on `main`: `FR-2.04`, `FR-2.05`, `FR-2.07`, `FR-2.08` (Team Workspace blocked), `CR-2`.
-3. Staging Render PostgreSQL unreachable (`503 /ready`) and `REDIS_URL` unset (`workerModeEnabled: false`).
-4. Production Render services/credentials not yet provisioned.
-5. `backend/src/docs/openapi.json` version field still reads `"1.0.0"` and needs pagination params documented.
+1. Unimplemented Phase 2 PRD items on `main`: `FR-2.04`, `FR-2.05`, `FR-2.07`, `FR-2.08` (Team Workspace blocked), `CR-2`.
+2. Staging Render PostgreSQL unreachable (`503 /ready`) and `REDIS_URL` unset (`workerModeEnabled: false`).
+3. Production Render services/credentials not yet provisioned.
+4. `mysql2` transitive advisory under `prisma@7.10.1` CLI (unused on PostgreSQL; requires major `prisma@8.0.2` upgrade).
 
 ---
 

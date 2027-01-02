@@ -17,9 +17,25 @@ describe("OpenAPI Documentation Endpoints", () => {
     expect(res.headers["content-type"]).toContain("application/json");
     expect(res.body.openapi).toBe("3.0.3");
     expect(res.body.info.title).toBe("DeskOps Service Desk API");
-    expect(res.body.info.version).toBe("1.0.0");
+    expect(res.body.info.version).toBe("2.0.0");
     expect(res.body.paths).toHaveProperty("/api/v1/tickets");
     expect(res.body.paths).toHaveProperty("/api/v1/tickets/{id}/merge");
+
+    const getTicketsParams = res.body.paths["/api/v1/tickets"].get.parameters.map(
+      (p: { name: string }) => p.name
+    );
+    expect(getTicketsParams).toEqual([
+      "limit",
+      "cursor",
+      "status",
+      "priority",
+      "search",
+      "sortOrder",
+    ]);
+    expect(res.body.components.schemas).toHaveProperty("TicketPagination");
+    expect(res.body.components.schemas).toHaveProperty("TicketListResponse");
+    expect(res.body.components.schemas).toHaveProperty("ErrorResponse");
+    expect(res.body.components.securitySchemes).toHaveProperty("bearerAuth");
   });
 
   it("GET /docs/json should return OpenAPI JSON as alternative path", async () => {

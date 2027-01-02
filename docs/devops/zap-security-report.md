@@ -69,12 +69,14 @@ No changes were made to authentication, JWT, RBAC, or tenant isolation middlewar
 ## 3. Open Security Findings Requiring Follow-Up
 
 ### 3.1 Dependency Vulnerabilities (`npm audit --omit=dev`)
-- **Backend (`4`: `1 critical, 3 high`):**
-  - `cross-spawn` `7.0.0–7.1.0` (**CRITICAL**, Windows command/argument injection) — fix via `npm audit fix` (not applied automatically in this turn after `npm audit fix --dry-run` hung on registry; run in CI/local shell with PR verification).
-  - `ws` `8.0.0–8.23.3` (**HIGH**, DoS advisories) — fix via `npm audit fix`.
-  - `mysql2` `<=3.24.6` (**HIGH**, transitive under `prisma` CLI) — DeskOps uses PostgreSQL, non-exploitable at runtime; track Prisma `8.x` upgrade separately.
-- **Frontend (`2`: `2 high`):**
-  - `ws` `8.0.0–8.23.3` via `engine.io-client` (**HIGH**, DoS advisories) — fix via `npm audit fix`.
+- **Resolved via non-breaking `npm audit fix --omit=dev`:**
+  - **Backend (`4` -> `2` vulnerabilities; `0` critical):**
+    - `cross-spawn` `7.0.6 -> 7.1.2` (**CRITICAL** fixed).
+    - `ws` `8.23.1 -> 8.23.4` (**HIGH** fixed).
+  - **Frontend (`2` -> `0` vulnerabilities):**
+    - `ws` `8.21.3 -> 8.23.4` and `engine.io-client` `6.6.8 -> 6.6.9` (**HIGH** fixed; `npm audit --omit=dev` returns `0` vulnerabilities).
+- **Remaining:**
+  - **Backend (`2 high`):** `mysql2 <=3.24.6` (transitive under `prisma@7.10.1` CLI). DeskOps uses **PostgreSQL**, not MySQL, so this is not reachable at runtime. Resolving it requires a breaking major upgrade to `prisma@8.0.2` (`npm audit fix --force`), which is deferred to a dedicated Prisma 8 migration task.
 
 ### 3.2 Recommended Additional Hardening
 1. Add explicit `Content-Security-Policy` to `render.yaml` frontend headers after verifying exact `VITE_API_URL`, Supabase, and Socket.IO (`wss:`) origins on live staging.

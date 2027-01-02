@@ -66,7 +66,7 @@ router.get("/docs", swaggerCsp, (req, res) => {
 <body>
   <div class="deskops-header">
     <h1>DeskOps API Documentation</h1>
-    <span class="badge">v1.0.0</span>
+    <span class="badge">v2.0.0</span>
   </div>
   <div id="swagger-ui"></div>
   <script src="https://unpkg.com/swagger-ui-dist@5.11.0/swagger-ui-bundle.js" charset="UTF-8"></script>

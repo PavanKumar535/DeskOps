@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "DeskOps Service Desk API",
-    "version": "1.0.0",
-    "description": "DeskOps multi-tenant service desk platform API with SLA engine, role-based store access controls (FR-1.08), duplicate ticket merging (CR-1), and async thumbnail processing."
+    "version": "2.0.0",
+    "description": "DeskOps multi-tenant service desk platform API (v2.0.0 release candidate) with cursor-based ticket pagination, SLA engine and pause/resume, business-hours calendar, team auto-assignment, organisation management, role-based store access controls (FR-1.08), duplicate ticket merging (CR-1), and async thumbnail processing."
   },
   "servers": [
     {
@@ -26,18 +26,128 @@
     "schemas": {
       "ErrorResponse": {
         "type": "object",
+        "required": ["status", "message"],
         "properties": {
-          "success": { "type": "boolean", "example": false },
-          "error": { "type": "string", "example": "Invalid credentials or unauthorized" },
-          "details": { "type": "object" }
+          "status": { "type": "string", "enum": ["error"], "example": "error" },
+          "message": { "type": "string", "example": "Invalid pagination cursor" },
+          "errors": { "description": "Optional validation or error details" }
         }
       },
       "SuccessResponse": {
         "type": "object",
+        "required": ["status"],
         "properties": {
-          "success": { "type": "boolean", "example": true },
+          "status": { "type": "string", "enum": ["success"], "example": "success" },
           "message": { "type": "string", "example": "Operation completed successfully" },
           "data": { "type": "object" }
+        }
+      },
+      "TicketPagination": {
+        "type": "object",
+        "required": ["limit", "hasMore", "nextCursor"],
+        "properties": {
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25, "example": 25 },
+          "hasMore": { "type": "boolean", "example": true },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true,
+            "description": "Opaque base64url cursor encoding the last item's (createdAt, id). Pass as ?cursor= to fetch the next page; null when no more pages exist.",
+            "example": "eyJjcmVhdGVkQXQiOiIyMDI3LTAxLTAyVDE1OjExOjQ0LjY0OFoiLCJpZCI6IjAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMCJ9"
+          }
+        }
+      },
+      "TicketSummary": {
+        "type": "object",
+        "description": "Ticket summary returned by GET /api/v1/tickets (excludes sensitive internal replyToken).",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "organisationId": { "type": "string", "format": "uuid" },
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": ["NEW", "TRIAGED", "ASSIGNED", "IN_PROGRESS", "ON_HOLD", "RESOLVED", "CLOSED", "REOPENED"]
+          },
+          "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"] },
+          "category": { "type": "string", "nullable": true },
+          "propertyId": { "type": "string", "format": "uuid" },
+          "unitId": { "type": "string", "format": "uuid" },
+          "teamId": { "type": "string", "format": "uuid", "nullable": true },
+          "createdById": { "type": "string", "format": "uuid" },
+          "assignedToId": { "type": "string", "format": "uuid", "nullable": true },
+          "mergedIntoId": { "type": "string", "format": "uuid", "nullable": true },
+          "resolvedAt": { "type": "string", "format": "date-time", "nullable": true },
+          "closedAt": { "type": "string", "format": "date-time", "nullable": true },
+          "reopenUntil": { "type": "string", "format": "date-time", "nullable": true },
+          "slaStartedAt": { "type": "string", "format": "date-time", "nullable": true },
+          "slaDeadline": { "type": "string", "format": "date-time", "nullable": true },
+          "slaPausedAt": { "type": "string", "format": "date-time", "nullable": true },
+          "slaWarningSentAt": { "type": "string", "format": "date-time", "nullable": true },
+          "slaEscalatedAt": { "type": "string", "format": "date-time", "nullable": true },
+          "slaVersion": { "type": "integer", "example": 1 },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "property": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "name": { "type": "string" },
+              "address": { "type": "string" }
+            }
+          },
+          "unit": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "unitNumber": { "type": "string" }
+            }
+          },
+          "team": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "name": { "type": "string" }
+            }
+          },
+          "creator": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "name": { "type": "string" },
+              "email": { "type": "string", "format": "email" },
+              "role": { "type": "string", "enum": ["RESIDENT", "STAFF", "TECHNICIAN", "ORG_ADMIN"] }
+            }
+          },
+          "assignedTo": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "name": { "type": "string" },
+              "email": { "type": "string", "format": "email" },
+              "role": { "type": "string", "enum": ["RESIDENT", "STAFF", "TECHNICIAN", "ORG_ADMIN"] }
+            }
+          }
+        }
+      },
+      "TicketListData": {
+        "type": "object",
+        "required": ["tickets", "pagination"],
+        "properties": {
+          "tickets": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/TicketSummary" }
+          },
+          "pagination": { "$ref": "#/components/schemas/TicketPagination" }
+        }
+      },
+      "TicketListResponse": {
+        "type": "object",
+        "required": ["status", "data"],
+        "properties": {
+          "status": { "type": "string", "enum": ["success"], "example": "success" },
+          "data": { "$ref": "#/components/schemas/TicketListData" }
         }
       },
       "LoginRequest": {
@@ -629,18 +739,83 @@
         }
       },
       "get": {
-        "summary": "List Tickets",
-        "description": "Lists tickets for current organisation. Enforces FR-1.08: Store Managers (STAFF) only receive tickets belonging to their assigned store.",
+        "summary": "List Tickets (Cursor-Paginated)",
+        "description": "Lists tenant-scoped tickets using stable cursor-based pagination ordered by (createdAt, id). Enforces role scoping and FR-1.08: Store Managers (STAFF) only receive tickets belonging to their assigned store; Residents see tickets they created; Technicians see tickets assigned to them; Org Admins see all organisation tickets. Sensitive replyToken is excluded.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
-          { "name": "status", "in": "query", "schema": { "type": "string" } },
-          { "name": "priority", "in": "query", "schema": { "type": "string" } },
-          { "name": "propertyId", "in": "query", "schema": { "type": "string" } },
-          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 20 } }
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum number of tickets to return per page.",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque base64url pagination cursor returned as pagination.nextCursor from a previous response.",
+            "schema": { "type": "string", "minLength": 1, "maxLength": 512 }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter tickets by lifecycle status.",
+            "schema": {
+              "type": "string",
+              "enum": ["NEW", "TRIAGED", "ASSIGNED", "IN_PROGRESS", "ON_HOLD", "RESOLVED", "CLOSED", "REOPENED"]
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "description": "Filter tickets by priority.",
+            "schema": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"] }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive search across title, description, property name, assigned technician name, or exact ticket UUID.",
+            "schema": { "type": "string", "maxLength": 120 }
+          },
+          {
+            "name": "sortOrder",
+            "in": "query",
+            "description": "Sort direction applied to (createdAt, id).",
+            "schema": { "type": "string", "enum": ["asc", "desc"], "default": "desc" }
+          }
         ],
         "responses": {
-          "200": { "description": "List of tickets with pagination metadata" }
+          "200": {
+            "description": "Cursor-paginated list of tickets and pagination metadata",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TicketListResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter (limit out of range, malformed cursor, invalid enum, etc.)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or invalid/revoked JWT",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "Tenant isolation violation or Store Manager not assigned to a store",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
         }
       }
     },
