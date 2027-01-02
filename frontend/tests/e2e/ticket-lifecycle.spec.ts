@@ -204,11 +204,11 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     await page.waitForSelector("#technician-select option", { state: "attached" });
     await page.click(".modal-footer .btn-primary");
     await expect(page.locator(".status-assigned")).toHaveText("ASSIGNED", { timeout: 10000 });
-    await expect(timelineItems).toHaveCount(10);
+    await expect(timelineItems).toHaveCount(11);
     await expect(page.locator(".btn-progress")).toHaveText("Start Work (In Progress)");
     await page.click(".btn-progress");
     await expect(page.locator(".status-in_progress")).toHaveText("IN_PROGRESS", { timeout: 10000 });
-    await expect(timelineItems).toHaveCount(11);
+    await expect(timelineItems).toHaveCount(12);
 
     await page.click(".btn-back");
     await expect(page.locator(".tickets-section")).toBeVisible();
