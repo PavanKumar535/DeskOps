@@ -1,5 +1,6 @@
 
 import prisma from "../lib/prisma";
+import { Prisma } from "../generated/prisma/client";
 import {
   isValidTransition,
   getReopenWindowDurationMs,
@@ -12,7 +13,13 @@ import {
   AssignmentStrategy,
 } from "../generated/prisma/enums";
 import { AuthenticatedUser } from "../types/express";
-import { AssignTicketInput, CreateTicketInput } from "../schemas/ticket.schema";
+import {
+  AssignTicketInput,
+  CreateTicketInput,
+  DEFAULT_TICKET_PAGE_LIMIT,
+  ListTicketsQuery,
+  MAX_TICKET_PAGE_LIMIT,
+} from "../schemas/ticket.schema";
 import {
   calculateSlaDeadline,
   calculateSlaDeadlineForProperty,
@@ -23,6 +30,9 @@ import {
 } from "./sla.service";
 import { getOptionalPropertyBusinessHoursConfig } from "./businessHours.service";
 import { lockAndSelectTeamTechnician } from "./assignment.service";
+import { matchRoutingRuleInTransaction } from "./routing.service";
+import { issueSatisfactionSurveyForTicket } from "./survey.service";
+import { dispatchUrgentOnCallPage, isInQuietHours } from "./oncall.service";
 
 export interface ServiceError extends Error {
   statusCode: number;
@@ -196,9 +206,50 @@ export async function createTicket(
       }
     }
 
-    const priority =
+    let priority =
       (input.priority as TicketPriority) || TicketPriority.MEDIUM;
+    let matchedRoutingRule: { id: string; name: string } | null = null;
+
+    // FR-2.04: Evaluate JSON routing rules when caller did not explicitly specify team/strategy
+    if (!input.teamId && !requestedStrategy) {
+      const routingOutcome = await matchRoutingRuleInTransaction(tx, organisationId, {
+        category: input.category || "General",
+        priority,
+        propertyId: input.propertyId,
+        propertyName: property.name,
+      });
+
+      if (routingOutcome.matched && routingOutcome.matchedRule && routingOutcome.proposedActions) {
+        matchedRoutingRule = {
+          id: routingOutcome.matchedRule.id,
+          name: routingOutcome.matchedRule.name,
+        };
+        if (routingOutcome.proposedActions.priority) {
+          priority = routingOutcome.proposedActions.priority as TicketPriority;
+        }
+        if (routingOutcome.proposedActions.assignToTeamId) {
+          const teamStrategy =
+            routingOutcome.proposedActions.assignmentStrategy ?? "ROUND_ROBIN";
+          try {
+            const selection = await lockAndSelectTeamTechnician(
+              tx,
+              organisationId,
+              routingOutcome.proposedActions.assignToTeamId,
+              teamStrategy
+            );
+            validatedTeamId = selection.team.id;
+            selectedTechnician = selection.selected;
+            activeTicketCount = selection.activeTicketCount;
+          } catch {
+            // Keep ticket creation resilient if matched team currently has no eligible technicians
+            validatedTeamId = routingOutcome.proposedActions.assignToTeamId;
+          }
+        }
+      }
+    }
+
     const now = new Date();
+    const quietHours = isInQuietHours(now, property.timezone);
     const slaDeadline = await calculateSlaDeadlineForProperty(now, priority, input.propertyId, organisationId);
     const initialStatus = selectedTechnician
       ? TicketStatus.ASSIGNED
@@ -248,11 +299,33 @@ export async function createTicket(
           slaDeadline: slaDeadline.toISOString(),
           slaVersion: 1,
           ...(validatedTeamId ? { teamId: validatedTeamId } : {}),
+          ...(quietHours && priority !== TicketPriority.URGENT
+            ? { quietHoursDeferred: true, propertyTimezone: property.timezone }
+            : {}),
         },
       },
     });
 
-    if (selectedTechnician && requestedStrategy) {
+    if (matchedRoutingRule) {
+      await tx.ticketEvent.create({
+        data: {
+          organisationId,
+          ticketId: ticket.id,
+          actorId: actor.id,
+          eventType: "ROUTING_RULE_MATCHED",
+          description: `Auto-routed by rule "${matchedRoutingRule.name}"`,
+          metadata: {
+            ruleId: matchedRoutingRule.id,
+            ruleName: matchedRoutingRule.name,
+            teamId: validatedTeamId,
+            priority,
+          },
+        },
+      });
+    }
+
+    if (selectedTechnician && (requestedStrategy || matchedRoutingRule)) {
+      const effectiveStrategy = requestedStrategy ?? "ROUTING_RULE";
       await tx.ticketEvent.create({
         data: {
           organisationId,
@@ -261,9 +334,9 @@ export async function createTicket(
           eventType: "TICKET_ASSIGNED",
           previousStatus: TicketStatus.NEW,
           newStatus: TicketStatus.ASSIGNED,
-          description: `Ticket auto-assigned (${requestedStrategy}) to ${selectedTechnician.name} (${selectedTechnician.email})`,
+          description: `Ticket auto-assigned (${effectiveStrategy}) to ${selectedTechnician.name} (${selectedTechnician.email})`,
           metadata: {
-            strategy: requestedStrategy,
+            strategy: effectiveStrategy,
             teamId: validatedTeamId,
             technicianId: selectedTechnician.technicianId,
             ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
@@ -279,7 +352,7 @@ export async function createTicket(
           entityType: "Ticket",
           entityId: ticket.id,
           newValues: {
-            strategy: requestedStrategy,
+            strategy: effectiveStrategy,
             teamId: validatedTeamId,
             assignedToId: selectedTechnician.technicianId,
             ...(activeTicketCount !== undefined ? { activeTicketCount } : {}),
@@ -288,22 +361,84 @@ export async function createTicket(
       });
     }
 
-    return ticket;
+    return { ticket, quietHours, propertyTimezone: property.timezone, createdAt: now };
   });
 
-  await syncTicketSlaJobs(createdTicket);
+  await syncTicketSlaJobs(createdTicket.ticket);
 
-  return createdTicket;
+  // CR-2: Urgent tickets raised between 22:00 and 07:00 page the on-call technician
+  if (
+    createdTicket.ticket.priority === TicketPriority.URGENT &&
+    createdTicket.quietHours
+  ) {
+    await dispatchUrgentOnCallPage({
+      ticketId: createdTicket.ticket.id,
+      organisationId,
+      windowTimezone: createdTicket.propertyTimezone,
+      raisedAtIso: createdTicket.createdAt.toISOString(),
+    });
+  }
+
+  return createdTicket.ticket;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface TicketPagination {
+  limit: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+export function encodeTicketCursor(ticket: { createdAt: Date | string; id: string }): string {
+  const createdAtIso =
+    ticket.createdAt instanceof Date
+      ? ticket.createdAt.toISOString()
+      : new Date(ticket.createdAt).toISOString();
+  return Buffer.from(JSON.stringify({ createdAt: createdAtIso, id: ticket.id }), "utf8").toString(
+    "base64url"
+  );
+}
+
+export function decodeTicketCursor(cursor: string): { createdAt: Date; id: string } {
+  try {
+    const raw = Buffer.from(cursor, "base64url").toString("utf8");
+    const parsed = JSON.parse(raw) as { createdAt?: unknown; id?: unknown };
+
+    if (
+      typeof parsed?.createdAt !== "string" ||
+      typeof parsed?.id !== "string" ||
+      !UUID_REGEX.test(parsed.id)
+    ) {
+      throw new Error("Invalid cursor shape");
+    }
+
+    const createdAt = new Date(parsed.createdAt);
+    if (Number.isNaN(createdAt.getTime())) {
+      throw new Error("Invalid cursor date");
+    }
+
+    return { createdAt, id: parsed.id };
+  } catch {
+    throw createServiceError("Invalid pagination cursor", 400);
+  }
 }
 
 /**
- * Lists tickets according to organisation and user role.
+ * Lists tickets according to organisation, user role, filters, and cursor pagination.
  */
 export async function getTickets(
   organisationId: string,
-  user: AuthenticatedUser
+  user: AuthenticatedUser,
+  query: Partial<ListTicketsQuery> = {}
 ) {
-  const where: any = { organisationId };
+  const rawLimit = query.limit ?? DEFAULT_TICKET_PAGE_LIMIT;
+  const limit = Math.min(Math.max(1, Math.floor(rawLimit)), MAX_TICKET_PAGE_LIMIT);
+  const sortOrder: "asc" | "desc" = query.sortOrder === "asc" ? "asc" : "desc";
+
+  const conditions: Prisma.Sql[] = [
+    Prisma.sql`t."organisationId" = ${organisationId}`,
+  ];
 
   if (user.role === UserRole.STAFF) {
     const storeId = await getUserStoreId(user.id, organisationId);
@@ -315,34 +450,172 @@ export async function getTickets(
       );
     }
 
-    where.propertyId = storeId;
+    conditions.push(Prisma.sql`t."propertyId" = ${storeId}`);
   } else if (user.role === UserRole.RESIDENT) {
-    where.createdById = user.id;
+    conditions.push(Prisma.sql`t."createdById" = ${user.id}`);
   } else if (user.role === UserRole.TECHNICIAN) {
-    where.assignedToId = user.id;
+    conditions.push(Prisma.sql`t."assignedToId" = ${user.id}`);
   }
 
-  return prisma.ticket.findMany({
-    where,
-    include: {
-      property: {
-        select: { id: true, name: true, address: true },
-      },
-      unit: {
-        select: { id: true, unitNumber: true },
-      },
-      team: {
-        select: { id: true, name: true },
-      },
-      creator: {
-        select: { id: true, name: true, email: true, role: true },
-      },
-      assignedTo: {
-        select: { id: true, name: true, email: true, role: true },
-      },
+  if (query.status) {
+    conditions.push(Prisma.sql`t."status" = ${query.status}::"TicketStatus"`);
+  }
+
+  if (query.priority) {
+    conditions.push(Prisma.sql`t."priority" = ${query.priority}::"TicketPriority"`);
+  }
+
+  if (query.search) {
+    const search = query.search.trim();
+    if (search) {
+      const pattern = `%${search}%`;
+      if (UUID_REGEX.test(search)) {
+        conditions.push(
+          Prisma.sql`(t."title" ILIKE ${pattern} OR t."description" ILIKE ${pattern} OR p."name" ILIKE ${pattern} OR a."name" ILIKE ${pattern} OR t."id" = ${search})`
+        );
+      } else {
+        conditions.push(
+          Prisma.sql`(t."title" ILIKE ${pattern} OR t."description" ILIKE ${pattern} OR p."name" ILIKE ${pattern} OR a."name" ILIKE ${pattern})`
+        );
+      }
+    }
+  }
+
+  if (query.cursor) {
+    const decoded = decodeTicketCursor(query.cursor);
+    if (sortOrder === "asc") {
+      conditions.push(
+        Prisma.sql`(t."createdAt" > ${decoded.createdAt} OR (t."createdAt" = ${decoded.createdAt} AND t."id" > ${decoded.id}))`
+      );
+    } else {
+      conditions.push(
+        Prisma.sql`(t."createdAt" < ${decoded.createdAt} OR (t."createdAt" = ${decoded.createdAt} AND t."id" < ${decoded.id}))`
+      );
+    }
+  }
+
+  const orderBySql =
+    sortOrder === "asc"
+      ? Prisma.sql`ORDER BY t."createdAt" ASC, t."id" ASC`
+      : Prisma.sql`ORDER BY t."createdAt" DESC, t."id" DESC`;
+
+  const rawRows = await prisma.$queryRaw<Array<Record<string, any>>>(Prisma.sql`
+    SELECT
+      t."id",
+      t."organisationId",
+      t."title",
+      t."description",
+      t."status"::text AS "status",
+      t."priority"::text AS "priority",
+      t."category",
+      t."propertyId",
+      t."unitId",
+      t."teamId",
+      t."createdById",
+      t."assignedToId",
+      t."mergedIntoId",
+      t."resolvedAt",
+      t."closedAt",
+      t."reopenUntil",
+      t."slaStartedAt",
+      t."slaDeadline",
+      t."slaPausedAt",
+      t."slaWarningSentAt",
+      t."slaEscalatedAt",
+      t."slaVersion",
+      t."createdAt",
+      t."updatedAt",
+      p."name" AS "property_name",
+      p."address" AS "property_address",
+      u."unitNumber" AS "unit_unitNumber",
+      tm."name" AS "team_name",
+      c."name" AS "creator_name",
+      c."email" AS "creator_email",
+      c."role"::text AS "creator_role",
+      a."name" AS "assigned_name",
+      a."email" AS "assigned_email",
+      a."role"::text AS "assigned_role"
+    FROM "Ticket" t
+    INNER JOIN "Property" p
+      ON p."id" = t."propertyId" AND p."organisationId" = t."organisationId"
+    INNER JOIN "Unit" u
+      ON u."id" = t."unitId" AND u."organisationId" = t."organisationId"
+    LEFT JOIN "Team" tm
+      ON tm."id" = t."teamId" AND tm."organisationId" = t."organisationId"
+    INNER JOIN "User" c
+      ON c."id" = t."createdById" AND c."organisationId" = t."organisationId"
+    LEFT JOIN "User" a
+      ON a."id" = t."assignedToId" AND a."organisationId" = t."organisationId"
+    WHERE ${Prisma.join(conditions, " AND ")}
+    ${orderBySql}
+    LIMIT ${limit + 1}
+  `);
+
+  const hasMore = rawRows.length > limit;
+  const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
+  const tickets = pageRows.map((row) => ({
+    id: row.id,
+    organisationId: row.organisationId,
+    title: row.title,
+    description: row.description,
+    status: row.status as TicketStatus,
+    priority: row.priority as TicketPriority,
+    category: row.category,
+    propertyId: row.propertyId,
+    unitId: row.unitId,
+    teamId: row.teamId,
+    createdById: row.createdById,
+    assignedToId: row.assignedToId,
+    mergedIntoId: row.mergedIntoId,
+    resolvedAt: row.resolvedAt,
+    closedAt: row.closedAt,
+    reopenUntil: row.reopenUntil,
+    slaStartedAt: row.slaStartedAt,
+    slaDeadline: row.slaDeadline,
+    slaPausedAt: row.slaPausedAt,
+    slaWarningSentAt: row.slaWarningSentAt,
+    slaEscalatedAt: row.slaEscalatedAt,
+    slaVersion: row.slaVersion,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    property: {
+      id: row.propertyId,
+      name: row.property_name,
+      address: row.property_address,
     },
-    orderBy: { createdAt: "desc" },
-  });
+    unit: {
+      id: row.unitId,
+      unitNumber: row.unit_unitNumber,
+    },
+    team: row.teamId ? { id: row.teamId, name: row.team_name } : null,
+    creator: {
+      id: row.createdById,
+      name: row.creator_name,
+      email: row.creator_email,
+      role: row.creator_role,
+    },
+    assignedTo: row.assignedToId
+      ? {
+          id: row.assignedToId,
+          name: row.assigned_name,
+          email: row.assigned_email,
+          role: row.assigned_role,
+        }
+      : null,
+  }));
+
+  const lastTicket = tickets[tickets.length - 1];
+  const nextCursor =
+    hasMore && lastTicket ? encodeTicketCursor(lastTicket) : null;
+
+  return {
+    tickets,
+    pagination: {
+      limit,
+      hasMore,
+      nextCursor,
+    } satisfies TicketPagination,
+  };
 }
 
 /**
@@ -354,52 +627,134 @@ export async function getTicketById(
   organisationId: string,
   user: AuthenticatedUser
 ) {
-  const ticket = await prisma.ticket.findUnique({
-    where: {
-      id_organisationId: {
-        id: ticketId,
-        organisationId,
-      },
-    },
-    include: {
-      property: true,
-      unit: true,
-      team: {
-        select: { id: true, name: true },
-      },
-      creator: {
-        select: { id: true, name: true, email: true, role: true },
-      },
-      assignedTo: {
-        select: { id: true, name: true, email: true, role: true },
-      },
-      events: {
-        where: { organisationId },
-        orderBy: { createdAt: "asc" },
-        include: {
-          actor: {
-            select: { id: true, name: true, email: true, role: true },
-          },
-        },
-      },
-      attachments: {
-        where: { organisationId },
-        orderBy: { createdAt: "desc" },
-        select: {
-          id: true,
-          fileName: true,
-          contentType: true,
-          fileSize: true,
-          status: true,
-          createdAt: true,
-          uploadedBy: {
-            select: { id: true, name: true },
-          },
-        },
-      },
-    },
-  });
+  const rows = await prisma.$queryRaw<Array<Record<string, any>>>(Prisma.sql`
+    SELECT
+      t."id",
+      t."organisationId",
+      t."title",
+      t."description",
+      t."status"::text AS "status",
+      t."priority"::text AS "priority",
+      t."category",
+      t."propertyId",
+      t."unitId",
+      t."createdById",
+      t."assignedToId",
+      t."teamId",
+      t."replyToken",
+      t."mergedIntoId",
+      t."resolvedAt",
+      t."closedAt",
+      t."reopenUntil",
+      t."slaStartedAt",
+      t."slaDeadline",
+      t."slaPausedAt",
+      t."slaWarningSentAt",
+      t."slaEscalatedAt",
+      t."slaVersion",
+      t."createdAt",
+      t."updatedAt",
+      json_build_object(
+        'id', p."id",
+        'name', p."name",
+        'address', p."address",
+        'organisationId', p."organisationId",
+        'timezone', p."timezone",
+        'businessStartMinute', p."businessStartMinute",
+        'businessEndMinute', p."businessEndMinute",
+        'workingDays', p."workingDays",
+        'createdAt', p."createdAt",
+        'updatedAt', p."updatedAt"
+      ) AS "property",
+      json_build_object(
+        'id', u."id",
+        'unitNumber', u."unitNumber",
+        'propertyId', u."propertyId",
+        'organisationId', u."organisationId",
+        'createdAt', u."createdAt",
+        'updatedAt', u."updatedAt"
+      ) AS "unit",
+      CASE
+        WHEN tm."id" IS NULL THEN NULL
+        ELSE json_build_object('id', tm."id", 'name', tm."name")
+      END AS "team",
+      json_build_object(
+        'id', c."id",
+        'name', c."name",
+        'email', c."email",
+        'role', c."role"::text
+      ) AS "creator",
+      CASE
+        WHEN a."id" IS NULL THEN NULL
+        ELSE json_build_object(
+          'id', a."id",
+          'name', a."name",
+          'email', a."email",
+          'role', a."role"::text
+        )
+      END AS "assignedTo",
+      COALESCE((
+        SELECT json_agg(ev ORDER BY ev."createdAt" ASC)
+        FROM (
+          SELECT
+            e."id",
+            e."organisationId",
+            e."ticketId",
+            e."actorId",
+            e."eventType",
+            e."previousStatus"::text AS "previousStatus",
+            e."newStatus"::text AS "newStatus",
+            e."description",
+            e."metadata",
+            e."createdAt",
+            CASE
+              WHEN ea."id" IS NULL THEN NULL
+              ELSE json_build_object(
+                'id', ea."id",
+                'name', ea."name",
+                'email', ea."email",
+                'role', ea."role"::text
+              )
+            END AS "actor"
+          FROM "TicketEvent" e
+          LEFT JOIN "User" ea
+            ON ea."id" = e."actorId" AND ea."organisationId" = e."organisationId"
+          WHERE e."ticketId" = t."id" AND e."organisationId" = t."organisationId"
+        ) ev
+      ), '[]'::json) AS "events",
+      COALESCE((
+        SELECT json_agg(att ORDER BY att."createdAt" DESC)
+        FROM (
+          SELECT
+            at."id",
+            at."fileName",
+            at."contentType",
+            at."fileSize",
+            at."status"::text AS "status",
+            at."createdAt",
+            json_build_object('id', au."id", 'name', au."name") AS "uploadedBy"
+          FROM "Attachment" at
+          INNER JOIN "User" au
+            ON au."id" = at."uploadedById" AND au."organisationId" = at."organisationId"
+          WHERE at."ticketId" = t."id" AND at."organisationId" = t."organisationId"
+        ) att
+      ), '[]'::json) AS "attachments"
+    FROM "Ticket" t
+    INNER JOIN "Property" p
+      ON p."id" = t."propertyId" AND p."organisationId" = t."organisationId"
+    INNER JOIN "Unit" u
+      ON u."id" = t."unitId" AND u."organisationId" = t."organisationId"
+    LEFT JOIN "Team" tm
+      ON tm."id" = t."teamId" AND tm."organisationId" = t."organisationId"
+    INNER JOIN "User" c
+      ON c."id" = t."createdById" AND c."organisationId" = t."organisationId"
+    LEFT JOIN "User" a
+      ON a."id" = t."assignedToId" AND a."organisationId" = t."organisationId"
+    WHERE t."id" = ${ticketId} AND t."organisationId" = ${organisationId}
+    LIMIT 1
+  `);
 
+  const ticket = rows[0] as any;
   if (!ticket) {
     throw createServiceError("Ticket not found", 404);
   }
@@ -869,7 +1224,22 @@ export async function resolveTicket(
     previousSlaVersion,
   });
 
-  return updated;
+  let surveyToken: string | null = null;
+  try {
+    const issued = await issueSatisfactionSurveyForTicket({
+      ticketId: updated.id,
+      organisationId,
+      recipientId: updated.createdById,
+    });
+    surveyToken = issued.token;
+  } catch (err: any) {
+    console.warn("[Survey] Failed to issue satisfaction survey:", err?.message || err);
+  }
+
+  return {
+    ...updated,
+    ...(surveyToken ? { surveyToken } : {}),
+  };
 }
 
 /**
@@ -972,7 +1342,22 @@ export async function closeTicket(
     previousSlaVersion,
   });
 
-  return updated;
+  let surveyToken: string | null = null;
+  try {
+    const issued = await issueSatisfactionSurveyForTicket({
+      ticketId: updated.id,
+      organisationId,
+      recipientId: updated.createdById,
+    });
+    surveyToken = issued.token;
+  } catch (err: any) {
+    console.warn("[Survey] Failed to issue satisfaction survey:", err?.message || err);
+  }
+
+  return {
+    ...updated,
+    ...(surveyToken ? { surveyToken } : {}),
+  };
 }
 
 /**
@@ -1228,25 +1613,61 @@ export async function getTicketEvents(
   organisationId: string,
   actor?: AuthenticatedUser
 ) {
-  if (actor) {
-    await getTicketById(ticketId, organisationId, actor);
-  } else {
-    const ticket = await prisma.ticket.findUnique({
-      where: { id_organisationId: { id: ticketId, organisationId } },
-      select: { id: true },
-    });
-    if (!ticket) throw createServiceError("Ticket not found", 404);
-  }
-
-  return prisma.ticketEvent.findMany({
-    where: { ticketId, organisationId },
-    orderBy: { createdAt: "asc" },
-    include: {
-      actor: {
-        select: { id: true, name: true, email: true, role: true },
-      },
+  const ticket = await prisma.ticket.findUnique({
+    where: { id_organisationId: { id: ticketId, organisationId } },
+    select: {
+      id: true,
+      propertyId: true,
+      createdById: true,
+      assignedToId: true,
     },
   });
+
+  if (!ticket) {
+    throw createServiceError("Ticket not found", 404);
+  }
+
+  if (actor) {
+    await assertStoreAccess(ticket, actor, organisationId);
+
+    if (actor.role === UserRole.RESIDENT && ticket.createdById !== actor.id) {
+      throw createServiceError("Ticket not found", 404);
+    }
+
+    if (actor.role === UserRole.TECHNICIAN && ticket.assignedToId !== actor.id) {
+      throw createServiceError("Ticket not found", 404);
+    }
+  }
+
+  const rows = await prisma.$queryRaw<Array<Record<string, any>>>(Prisma.sql`
+    SELECT
+      e."id",
+      e."organisationId",
+      e."ticketId",
+      e."actorId",
+      e."eventType",
+      e."previousStatus"::text AS "previousStatus",
+      e."newStatus"::text AS "newStatus",
+      e."description",
+      e."metadata",
+      e."createdAt",
+      CASE
+        WHEN ea."id" IS NULL THEN NULL
+        ELSE json_build_object(
+          'id', ea."id",
+          'name', ea."name",
+          'email', ea."email",
+          'role', ea."role"::text
+        )
+      END AS "actor"
+    FROM "TicketEvent" e
+    LEFT JOIN "User" ea
+      ON ea."id" = e."actorId" AND ea."organisationId" = e."organisationId"
+    WHERE e."ticketId" = ${ticketId} AND e."organisationId" = ${organisationId}
+    ORDER BY e."createdAt" ASC
+  `);
+
+  return rows;
 }
 
 /**

@@ -436,36 +436,44 @@ describe("DeskOps API & Multi-Tenant Isolation Test Suite", () => {
     });
 
     it("Org A user can list Org A tickets, but cannot see Org B tickets", async () => {
-      const res = await request(app)
-        .get("/api/v1/tickets")
-        .set("Authorization", `Bearer ${orgAToken}`);
+      const [ownRes, foreignSearchRes] = await Promise.all([
+        request(app)
+          .get("/api/v1/tickets?search=Leaking%20faucet%20in%20bathroom")
+          .set("Authorization", `Bearer ${orgAToken}`),
+        request(app)
+          .get("/api/v1/tickets?search=HVAC%20cooling%20failure")
+          .set("Authorization", `Bearer ${orgAToken}`),
+      ]);
 
-      expect(res.status).toBe(200);
-      const tickets = res.body.data.tickets;
-      expect(tickets.length).toBeGreaterThan(0);
+      expect(ownRes.status).toBe(200);
+      expect(foreignSearchRes.status).toBe(200);
+      const ownTickets = ownRes.body.data.tickets;
+      const foreignTickets = foreignSearchRes.body.data.tickets;
+      expect(ownTickets.length).toBeGreaterThan(0);
 
       // Verify all tickets belong exclusively to Org A
-      const hasFaucetTicket = tickets.some((t: any) => t.title === "Leaking faucet in bathroom");
-      const hasHvacTicket = tickets.some((t: any) => t.title === "HVAC cooling failure");
-
-      expect(hasFaucetTicket).toBe(true);
-      expect(hasHvacTicket).toBe(false);
+      expect(ownTickets.some((t: any) => t.title === "Leaking faucet in bathroom")).toBe(true);
+      expect(foreignTickets.some((t: any) => t.title === "HVAC cooling failure")).toBe(false);
     });
 
     it("Org B user can list Org B tickets, but cannot see Org A tickets", async () => {
-      const res = await request(app)
-        .get("/api/v1/tickets")
-        .set("Authorization", `Bearer ${orgBToken}`);
+      const [ownRes, foreignSearchRes] = await Promise.all([
+        request(app)
+          .get("/api/v1/tickets?search=HVAC%20cooling%20failure")
+          .set("Authorization", `Bearer ${orgBToken}`),
+        request(app)
+          .get("/api/v1/tickets?search=Leaking%20faucet%20in%20bathroom")
+          .set("Authorization", `Bearer ${orgBToken}`),
+      ]);
 
-      expect(res.status).toBe(200);
-      const tickets = res.body.data.tickets;
-      expect(tickets.length).toBeGreaterThan(0);
+      expect(ownRes.status).toBe(200);
+      expect(foreignSearchRes.status).toBe(200);
+      const ownTickets = ownRes.body.data.tickets;
+      const foreignTickets = foreignSearchRes.body.data.tickets;
+      expect(ownTickets.length).toBeGreaterThan(0);
 
-      const hasFaucetTicket = tickets.some((t: any) => t.title === "Leaking faucet in bathroom");
-      const hasHvacTicket = tickets.some((t: any) => t.title === "HVAC cooling failure");
-
-      expect(hasHvacTicket).toBe(true);
-      expect(hasFaucetTicket).toBe(false);
+      expect(ownTickets.some((t: any) => t.title === "HVAC cooling failure")).toBe(true);
+      expect(foreignTickets.some((t: any) => t.title === "Leaking faucet in bathroom")).toBe(false);
     });
 
     it("Org A user querying Org B's ticket ID must receive 404 Not Found (Cross-tenant isolation)", async () => {

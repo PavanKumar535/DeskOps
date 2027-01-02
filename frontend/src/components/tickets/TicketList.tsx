@@ -4,6 +4,9 @@ import type { Ticket } from "../../api";
 interface TicketListProps {
   tickets: Ticket[];
   loading: boolean;
+  loadingMore?: boolean;
+  hasMore?: boolean;
+  onLoadMore?: () => void;
   error: string | null;
   onRefresh: () => void;
   onSelectTicket: (ticketId: string) => void;
@@ -15,6 +18,9 @@ interface TicketListProps {
 export const TicketList: React.FC<TicketListProps> = ({
   tickets,
   loading,
+  loadingMore = false,
+  hasMore = false,
+  onLoadMore,
   error,
   onRefresh,
   onSelectTicket,
@@ -195,6 +201,19 @@ export const TicketList: React.FC<TicketListProps> = ({
               </article>
             ))}
           </div>
+          {hasMore && onLoadMore && (
+            <div className="ticket-pagination-bar" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 4px 0" }}>
+              <small>Showing {tickets.length} loaded ticket{tickets.length === 1 ? "" : "s"}</small>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={onLoadMore}
+                disabled={loadingMore}
+              >
+                {loadingMore ? "Loading more..." : "Load more tickets"}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

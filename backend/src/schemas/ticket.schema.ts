@@ -104,6 +104,35 @@ export const updateTicketSlaSchema = z.object({
   }),
 });
 
+export const DEFAULT_TICKET_PAGE_LIMIT = 25;
+export const MAX_TICKET_PAGE_LIMIT = 100;
+
+export const listTicketsQuerySchema = z.object({
+  limit: z.coerce
+    .number()
+    .int("limit must be an integer")
+    .min(1, "limit must be at least 1")
+    .max(MAX_TICKET_PAGE_LIMIT, `limit cannot exceed ${MAX_TICKET_PAGE_LIMIT}`)
+    .optional()
+    .default(DEFAULT_TICKET_PAGE_LIMIT),
+  cursor: z.string().trim().min(1, "cursor cannot be empty").max(512, "Invalid pagination cursor").optional(),
+  status: z
+    .enum([
+      "NEW",
+      "TRIAGED",
+      "ASSIGNED",
+      "IN_PROGRESS",
+      "ON_HOLD",
+      "RESOLVED",
+      "CLOSED",
+      "REOPENED",
+    ])
+    .optional(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+  search: z.string().trim().max(120, "search query cannot exceed 120 characters").optional(),
+  sortOrder: z.enum(["asc", "desc"]).optional().default("desc"),
+});
+
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
 export type UpdateTicketStatusInput = z.infer<typeof updateTicketStatusSchema>;
 export type TriageTicketInput = z.infer<typeof triageTicketSchema>;
@@ -111,3 +140,4 @@ export type AssignTicketInput = z.infer<typeof assignTicketSchema>;
 export type ResolveTicketInput = z.infer<typeof resolveTicketSchema>;
 export type ReopenTicketInput = z.infer<typeof reopenTicketSchema>;
 export type UpdateTicketSlaInput = z.infer<typeof updateTicketSlaSchema>;
+export type ListTicketsQuery = z.infer<typeof listTicketsQuerySchema>;

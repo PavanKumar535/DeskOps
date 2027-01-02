@@ -5,10 +5,22 @@ import { Navbar } from "./components/Navbar";
 import { Login } from "./components/Login";
 import { Dashboard } from "./components/Dashboard";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { SatisfactionSurvey } from "./components/SatisfactionSurvey";
 import "./App.css";
 import "./premium.css";
 
+function getSurveyTokenFromHash(): string | null {
+  const hash = window.location.hash || "";
+  if (!hash.startsWith("#survey")) return null;
+  const queryIndex = hash.indexOf("?");
+  if (queryIndex === -1) return null;
+  const params = new URLSearchParams(hash.slice(queryIndex + 1));
+  const token = params.get("token")?.trim();
+  return token || null;
+}
+
 function App() {
+  const [surveyToken, setSurveyToken] = useState<string | null>(() => getSurveyTokenFromHash());
   const [theme, setTheme] = useState<"light" | "dark">(() => localStorage.getItem("deskops_theme") === "light" ? "light" : "dark");
   const [token, setToken] = useState<string | null>(() =>
     localStorage.getItem("deskops_token")
@@ -26,6 +38,12 @@ function App() {
   });
 
   const validatedTokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const syncSurveyHash = () => setSurveyToken(getSurveyTokenFromHash());
+    window.addEventListener("hashchange", syncSurveyHash);
+    return () => window.removeEventListener("hashchange", syncSurveyHash);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -192,7 +210,15 @@ function App() {
         {user && <Navbar user={user} health={health} onLogout={handleLogout} theme={theme} onToggleTheme={() => setTheme((current) => current === "dark" ? "light" : "dark")} />}
 
         <main className="main-content">
-          {!token ? (
+          {surveyToken ? (
+            <SatisfactionSurvey
+              token={surveyToken}
+              onDone={() => {
+                window.location.hash = "#overview";
+                setSurveyToken(null);
+              }}
+            />
+          ) : !token ? (
             <Login health={health} onLoginSuccess={handleLoginSuccess} />
           ) : !user ? (
             <div className="card" role="alert">

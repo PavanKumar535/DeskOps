@@ -111,7 +111,20 @@ export function isBusinessSlaWindow(
 }
 
 export async function getTicketSlaDisplayState(
-  ticket: { status: TicketStatus; priority: TicketPriority; organisationId: string; propertyId?: string | null; slaStartedAt?: Date | null; slaDeadline?: Date | null; slaPausedAt?: Date | null },
+  ticket: {
+    status: TicketStatus;
+    priority: TicketPriority;
+    organisationId: string;
+    propertyId?: string | null;
+    property?: {
+      businessStartMinute: number | null;
+      businessEndMinute: number | null;
+      workingDays: number[];
+    } | null;
+    slaStartedAt?: Date | null;
+    slaDeadline?: Date | null;
+    slaPausedAt?: Date | null;
+  },
   now = new Date(),
 ): Promise<{ slaStatus: "RUNNING" | "PAUSED" | "STOPPED"; slaRemainingMs: number | null; slaCalculatedAt: Date }> {
   const slaStatus = ticket.status === TicketStatus.ON_HOLD || ticket.slaPausedAt
@@ -121,7 +134,14 @@ export async function getTicketSlaDisplayState(
       : "RUNNING";
   if (!ticket.slaDeadline || !ticket.slaStartedAt) return { slaStatus, slaRemainingMs: null, slaCalculatedAt: now };
   const reference = slaStatus === "PAUSED" ? ticket.slaPausedAt ?? now : now;
-  const calendar = await getOptionalPropertyBusinessHoursConfig(ticket.propertyId, ticket.organisationId);
+  const hasPreloadedUnconfiguredProperty =
+    ticket.property &&
+    (ticket.property.businessStartMinute == null ||
+      ticket.property.businessEndMinute == null ||
+      ticket.property.workingDays.length === 0);
+  const calendar = hasPreloadedUnconfiguredProperty
+    ? null
+    : await getOptionalPropertyBusinessHoursConfig(ticket.propertyId, ticket.organisationId);
   const businessWindow = calendar && ticket.slaStartedAt && ticket.slaDeadline
     ? isBusinessSlaWindow(ticket.slaStartedAt, ticket.slaDeadline, ticket.priority, calendar)
     : false;

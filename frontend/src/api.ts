@@ -152,6 +152,17 @@ export interface Ticket {
   slaPausedAt?: string | null;
 }
 
+export interface TicketPagination {
+  limit: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+export interface TicketListResponse {
+  tickets: Ticket[];
+  pagination?: TicketPagination;
+}
+
 export interface HealthStatus {
   api: boolean;
   db: boolean;

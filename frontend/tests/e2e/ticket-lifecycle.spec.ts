@@ -179,12 +179,12 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     await expect(page.locator(".event-badge-reopened")).toBeVisible();
     await expect(page.locator(".unassigned-notice")).toContainText("Unassigned");
 
-    // Verify all 9 audit timeline events
+    // Verify all 10 audit timeline events (9 lifecycle transitions + FR-2.07 SURVEY_ISSUED)
     const timelineItems = page.locator(".timeline-item");
 
-    await expect(timelineItems).toHaveCount(9);
+    await expect(timelineItems).toHaveCount(10);
 
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 10; i++) {
       const item = timelineItems.nth(i);
 
       // Verify event timestamp
@@ -204,11 +204,11 @@ test.describe("DeskOps End-to-End Suite: Authentication, Lifecycle, Permissions 
     await page.waitForSelector("#technician-select option", { state: "attached" });
     await page.click(".modal-footer .btn-primary");
     await expect(page.locator(".status-assigned")).toHaveText("ASSIGNED", { timeout: 10000 });
-    await expect(timelineItems).toHaveCount(10);
+    await expect(timelineItems).toHaveCount(11);
     await expect(page.locator(".btn-progress")).toHaveText("Start Work (In Progress)");
     await page.click(".btn-progress");
     await expect(page.locator(".status-in_progress")).toHaveText("IN_PROGRESS", { timeout: 10000 });
-    await expect(timelineItems).toHaveCount(11);
+    await expect(timelineItems).toHaveCount(12);
 
     await page.click(".btn-back");
     await expect(page.locator(".tickets-section")).toBeVisible();

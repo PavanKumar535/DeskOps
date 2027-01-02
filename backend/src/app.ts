@@ -11,6 +11,7 @@ import docsRoutes from "./docs/docs.routes";
 import { errorHandler } from "./middleware/errorHandler";
 import { sendError } from "./utils/apiResponse";
 import inboundEmailRoutes from "./routes/inbound-email.routes";
+import surveyRoutes from "./routes/survey.routes";
 
 const app = express();
 
@@ -18,11 +19,17 @@ const app = express();
 app.use(helmet());
 
 // CORS configuration
-const corsOrigin = process.env.CORS_ORIGIN || "*";
+const corsOrigin = (process.env.CORS_ORIGIN || "*").trim();
+const isWildcardCors = corsOrigin === "*";
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || corsOrigin === "*") return callback(null, true);
+      if (!origin || isWildcardCors) {
+        if (isWildcardCors && process.env.NODE_ENV === "production") {
+          return callback(null, false);
+        }
+        return callback(null, true);
+      }
       const allowedList = corsOrigin.split(",").map((o) => o.trim().replace(/\/$/, ""));
       const isAllowed = allowedList.some((allowed) => {
         const withProtocol = allowed.startsWith("http") ? allowed : `https://${allowed}`;
@@ -31,7 +38,7 @@ app.use(
       if (isAllowed) return callback(null, true);
       return callback(new Error(`CORS blocked for origin: ${origin}`));
     },
-    credentials: true,
+    credentials: !isWildcardCors,
   })
 );
 
@@ -49,6 +56,7 @@ app.use(docsRoutes);
 
 // Versioned API routes
 app.use("/api/v1/webhooks/inbound-email", inboundEmailRoutes);
+app.use("/api/v1/surveys", surveyRoutes);
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1", tenantRoutes);
 

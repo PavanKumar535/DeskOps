@@ -18,6 +18,14 @@ import {
 } from "../controllers/organisation-admin.controller";
 import { getUserStoreId } from "../services/ticket.service";
 import * as businessCalendarController from "../controllers/businessCalendar.controller";
+import * as routingController from "../controllers/routing.controller";
+import * as surveyController from "../controllers/survey.controller";
+import { listOnCallPages } from "../services/oncall.service";
+import {
+  createRoutingRuleSchema,
+  dryRunRoutingSchema,
+  updateRoutingRuleSchema,
+} from "../schemas/routing.schema";
 import {
   businessHoursSchema,
   holidaySchema,
@@ -238,6 +246,56 @@ router.post(
   "/tickets/:id/merge",
   ticketController.mergeTicketsController
 );
+
+// Ticket satisfaction survey status (FR-2.07)
+router.get(
+  "/tickets/:id/survey",
+  surveyController.getTicketSurveyController
+);
+
+// Routing rules and dry-run tester (FR-2.04, FR-2.05)
+router.get("/routing-rules", routingController.listRoutingRulesController);
+router.post(
+  "/routing-rules",
+  requireOrganisationAdmin,
+  validateBody(createRoutingRuleSchema),
+  routingController.createRoutingRuleController
+);
+router.put(
+  "/routing-rules/:id",
+  requireOrganisationAdmin,
+  validateBody(updateRoutingRuleSchema),
+  routingController.updateRoutingRuleController
+);
+router.delete(
+  "/routing-rules/:id",
+  requireOrganisationAdmin,
+  routingController.deleteRoutingRuleController
+);
+router.post(
+  "/routing-rules/dry-run",
+  validateBody(dryRunRoutingSchema),
+  routingController.dryRunRoutingRulesController
+);
+
+// CR-2 On-call pages log (ORG_ADMIN or STAFF)
+router.get("/on-call/pages", async (req, res, next) => {
+  try {
+    if (
+      req.user?.role !== UserRole.ORG_ADMIN &&
+      req.user?.role !== UserRole.STAFF
+    ) {
+      return res.status(403).json({
+        status: "error",
+        message: "Forbidden: Insufficient permissions to view on-call pages",
+      });
+    }
+    const pages = await listOnCallPages(req.tenantId!);
+    return sendSuccess(res, { pages });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Ticket event timeline
 router.get(

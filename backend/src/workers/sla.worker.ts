@@ -3,6 +3,7 @@ import IORedis from "ioredis";
 import { createRedisConnection } from "../lib/redis";
 import { SLA_QUEUE_NAME, SlaJobData } from "../queues/sla.queue";
 import { executeSlaJob, ExecuteSlaJobResult } from "../services/sla.service";
+import { executeOnCallPage, OnCallPageJobPayload } from "../services/oncall.service";
 
 let slaWorkerInstance: Worker<SlaJobData, ExecuteSlaJobResult> | null = null;
 let slaWorkerConnection: IORedis | null = null;
@@ -12,6 +13,16 @@ export async function processSlaJob(
   job: Job<SlaJobData>
 ): Promise<ExecuteSlaJobResult> {
   try {
+    if (job.name === "urgent-oncall-page") {
+      await executeOnCallPage(job.data as unknown as OnCallPageJobPayload);
+      return {
+        status: "executed",
+        type: "escalation",
+        ticketId: job.data.ticketId,
+        organisationId: job.data.organisationId,
+        slaVersion: job.data.slaVersion ?? 0,
+      };
+    }
     return await executeSlaJob(job.data);
   } catch (err: any) {
     console.error(

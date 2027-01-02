@@ -79,10 +79,13 @@ model Organisation {
   skills          TechnicianSkill[]
   coverage        TechnicianPropertyCoverage[]
   invitations     UserInvitation[]
-  holidays        Holiday[]
-  shutdownWindows ShutdownWindow[]
-  teams           Team[]
-  teamMembers     TeamMember[]
+  holidays            Holiday[]
+  shutdownWindows     ShutdownWindow[]
+  teams               Team[]
+  teamMembers         TeamMember[]
+  routingRules        RoutingRule[]
+  satisfactionSurveys SatisfactionSurvey[]
+  onCallPages         OnCallPage[]
 }
 
 model User {
@@ -94,6 +97,7 @@ model User {
   role           UserRole @default(RESIDENT)
   isActive       Boolean  @default(true)
   isAvailable    Boolean  @default(true)
+  isOnCall       Boolean  @default(false)
   organisationId String
   unitId         String?
   createdAt      DateTime @default(now())
@@ -113,6 +117,8 @@ model User {
   auditLogs           AuditLog[]
   sentInvitations     UserInvitation[]
   teamMemberships     TeamMember[]
+  satisfactionSurveys SatisfactionSurvey[]
+  onCallPages         OnCallPage[]
 
   @@unique([email])
   @@unique([id, organisationId])
@@ -283,11 +289,13 @@ model Ticket {
   assignedTo   User?        @relation("AssignedTechnician", fields: [assignedToId, organisationId], references: [id, organisationId])
   team         Team?        @relation(fields: [teamId, organisationId], references: [id, organisationId])
 
-  events      TicketEvent[]
-  comments    Comment[]
-  attachments Attachment[]
-  watchers    TicketWatcher[]
-  emails      InboundEmail[]
+  events             TicketEvent[]
+  comments           Comment[]
+  attachments        Attachment[]
+  watchers           TicketWatcher[]
+  emails             InboundEmail[]
+  satisfactionSurvey SatisfactionSurvey?
+  onCallPages        OnCallPage[]
 
   mergedInto Ticket?  @relation("TicketMerge", fields: [mergedIntoId, organisationId], references: [id, organisationId])
   duplicates Ticket[] @relation("TicketMerge")
@@ -295,6 +303,9 @@ model Ticket {
   @@unique([id, organisationId])
   @@unique([replyToken, organisationId])
   @@index([organisationId, status, createdAt])
+  @@index([organisationId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([organisationId, propertyId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([organisationId, status, createdAt(sort: Desc), id(sort: Desc)])
   @@index([organisationId, status, slaDeadline])
   @@index([organisationId, assignedToId])
   @@index([organisationId, teamId])
@@ -465,4 +476,64 @@ model ShutdownWindow {
   property     Property     @relation(fields: [propertyId, organisationId], references: [id, organisationId])
 
   @@index([organisationId, propertyId, dayOfWeek])
+}
+
+model RoutingRule {
+  id             String   @id @default(uuid())
+  organisationId String
+  name           String
+  description    String?
+  enabled        Boolean  @default(true)
+  priority       Int      @default(1)
+  conditions     Json
+  actions        Json
+  stopProcessing Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+
+  @@unique([id, organisationId])
+  @@index([organisationId, enabled, priority])
+}
+
+model SatisfactionSurvey {
+  id             String    @id @default(uuid())
+  organisationId String
+  ticketId       String
+  recipientId    String?
+  tokenHash      String    @unique
+  rating         Int?
+  comment        String?
+  expiresAt      DateTime
+  submittedAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  ticket       Ticket       @relation(fields: [ticketId, organisationId], references: [id, organisationId])
+  recipient    User?        @relation(fields: [recipientId, organisationId], references: [id, organisationId])
+
+  @@unique([id, organisationId])
+  @@unique([ticketId, organisationId])
+  @@index([organisationId, submittedAt])
+}
+
+model OnCallPage {
+  id             String   @id @default(uuid())
+  organisationId String
+  ticketId       String
+  technicianId   String?
+  channel        String   @default("ON_CALL_PAGER")
+  status         String   @default("PAGED")
+  idempotencyKey String   @unique
+  windowTimezone String   @default("UTC")
+  triggeredAt    DateTime @default(now())
+  metadata       Json?
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  ticket       Ticket       @relation(fields: [ticketId, organisationId], references: [id, organisationId])
+  technician   User?        @relation(fields: [technicianId, organisationId], references: [id, organisationId])
+
+  @@unique([id, organisationId])
+  @@index([organisationId, ticketId])
 }

@@ -1,7 +1,14 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
-import type { User, Ticket, HealthStatus, TicketChangedEvent } from "../api";
+import type {
+  User,
+  Ticket,
+  TicketListResponse,
+  TicketPagination,
+  HealthStatus,
+  TicketChangedEvent,
+} from "../api";
 import { API_BASE, apiRequest, getErrorMessage } from "../api";
 import { TicketList } from "./tickets/TicketList";
 import { TicketDetail } from "./tickets/TicketDetail";
@@ -9,6 +16,7 @@ import { CreateTicketModal } from "./tickets/CreateTicketModal";
 import { InvitationsManagement, UsersManagement } from "./AdminManagement";
 import { BusinessCalendar } from "./BusinessCalendar";
 import { OrganisationManagement } from "./OrganisationManagement";
+import { RoutingRules } from "./RoutingRules";
 
 interface DashboardProps {
   user: User;
@@ -42,7 +50,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
 }) => {
   const [activeSection, setActiveSection] = useState(sectionFromHash);
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [pagination, setPagination] = useState<TicketPagination | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(ticketIdFromHash);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -89,8 +99,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
 
       try {
-        const res = await apiRequest<{ tickets: Ticket[] }>(
-          "/api/v1/tickets",
+        const res = await apiRequest<TicketListResponse>(
+          "/api/v1/tickets?limit=25",
           {},
           token
         );
@@ -99,6 +109,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         if (res.success && res.data) {
           setTickets(res.data.tickets);
+          setPagination(res.data.pagination ?? null);
           setError(null);
         } else if (showLoader) {
           setError(res.error || "Failed to load tenant tickets");
@@ -116,14 +127,47 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [token]
   );
 
+  const loadMoreTickets = useCallback(async () => {
+    if (!pagination?.hasMore || !pagination.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+
+    try {
+      const params = new URLSearchParams({
+        limit: String(pagination.limit || 25),
+        cursor: pagination.nextCursor,
+      });
+      const res = await apiRequest<TicketListResponse>(
+        `/api/v1/tickets?${params.toString()}`,
+        {},
+        token
+      );
+
+      if (res.success && res.data) {
+        const nextPageTickets = res.data.tickets;
+        setTickets((prev) => {
+          const seen = new Set(prev.map((t) => t.id));
+          return [...prev, ...nextPageTickets.filter((t) => !seen.has(t.id))];
+        });
+        setPagination(res.data.pagination ?? null);
+        setError(null);
+      } else {
+        setError(res.error || "Failed to load more tickets");
+      }
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Failed to load more tickets"));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [pagination, loadingMore, token]);
+
   useEffect(() => {
     let cancelled = false;
     const requestSeq = ++ticketsRequestSeqRef.current;
 
     const loadInitialTickets = async () => {
       try {
-        const res = await apiRequest<{ tickets: Ticket[] }>(
-          "/api/v1/tickets",
+        const res = await apiRequest<TicketListResponse>(
+          "/api/v1/tickets?limit=25",
           {},
           token
         );
@@ -132,6 +176,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         if (res.success && res.data) {
           setTickets(res.data.tickets);
+          setPagination(res.data.pagination ?? null);
           setError(null);
         } else {
           setError(res.error || "Failed to load tenant tickets");
@@ -308,6 +353,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
             aria-label="Organisation" title="Organisation" onClick={() => setMobileNavOpen(false)}>
             <span>⌑</span><b>Organisation</b>
           </a>
+          {(user.role === "ORG_ADMIN" || user.role === "STAFF") && (
+            <a href="#routing-rules" className={activeSection === "#routing-rules" ? "active" : undefined}
+              aria-current={activeSection === "#routing-rules" ? "location" : undefined}
+              aria-label="Routing and paging" title="Routing and paging" onClick={() => setMobileNavOpen(false)}>
+              <span>⇄</span><b>Routing &amp; paging</b>
+            </a>
+          )}
           {user.role === "ORG_ADMIN" && (
             <>
               <a href="#users" className={activeSection.startsWith("#users") ? "active" : undefined}
@@ -464,6 +516,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <TicketList
               tickets={tickets}
               loading={loading}
+              loadingMore={loadingMore}
+              hasMore={Boolean(pagination?.hasMore)}
+              onLoadMore={() => void loadMoreTickets()}
               error={error}
               onRefresh={() => void fetchTickets(true)}
               onSelectTicket={(id) => {
@@ -495,7 +550,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </p>
             </div>
             <span className="badge badge-tenant">Isolated</span>
-            {user.role === "ORG_ADMIN" && (
+            {(user.role === "ORG_ADMIN" || user.role === "STAFF") && (
+            <a href="#routing-rules" className={activeSection === "#routing-rules" ? "active" : undefined}
+              aria-current={activeSection === "#routing-rules" ? "location" : undefined}
+              aria-label="Routing and paging" title="Routing and paging" onClick={() => setMobileNavOpen(false)}>
+              <span>⇄</span><b>Routing &amp; paging</b>
+            </a>
+          )}
+          {user.role === "ORG_ADMIN" && (
               <button className="btn-secondary" onClick={testCrossTenantIsolation}
                 disabled={testingCrossTenant}>
                 {testingCrossTenant ? "Checking…" : "Check missing-resource response"}
@@ -504,6 +566,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
             )}
           </section>
         </div>
+
+        {(user.role === "ORG_ADMIN" || user.role === "STAFF") && (
+          <RoutingRules token={token} userRole={user.role} />
+        )}
 
         {user.role === "ORG_ADMIN" && (
           <>
