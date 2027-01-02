@@ -1,0 +1,275 @@
+{
+    "setup_data": {
+        "token": "[REDACTED_DEV_JWT]"
+    },
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {
+            "setup": {
+                "groups": {},
+                "checks": {
+                    "setup login status 200": {
+                        "fails": 0,
+                        "name": "setup login status 200",
+                        "path": "::setup::setup login status 200",
+                        "id": "ff4ef22313637ce7d86b89a3881b1e4e",
+                        "passes": 1
+                    },
+                    "setup login returned token": {
+                        "name": "setup login returned token",
+                        "path": "::setup::setup login returned token",
+                        "id": "15e31b78aa431fb3c1bdd9327060f028",
+                        "passes": 1,
+                        "fails": 0
+                    }
+                },
+                "name": "setup",
+                "path": "::setup",
+                "id": "5c0f8025f7e0b6654089e5b00e950f1a"
+            },
+            "health-probes": {
+                "checks": {
+                    "GET /health 200": {
+                        "path": "::health-probes::GET /health 200",
+                        "id": "b03ff3d04f89c1455c5aa5b26bf37714",
+                        "passes": 815,
+                        "fails": 0,
+                        "name": "GET /health 200"
+                    }
+                },
+                "name": "health-probes",
+                "path": "::health-probes",
+                "id": "5077c13c5afe3a5902bd532e2a16aed4",
+                "groups": {}
+            },
+            "organisation": {
+                "name": "organisation",
+                "path": "::organisation",
+                "id": "e44e3d2885cac049efe09570e94cc6aa",
+                "groups": {},
+                "checks": {
+                    "GET /api/v1/organisation 200": {
+                        "id": "1822b6fe1e9b057a8cf859abc9c0c564",
+                        "passes": 815,
+                        "fails": 0,
+                        "name": "GET /api/v1/organisation 200",
+                        "path": "::organisation::GET /api/v1/organisation 200"
+                    }
+                }
+            },
+            "tickets-list": {
+                "checks": {
+                    "GET /api/v1/tickets 200": {
+                        "fails": 0,
+                        "name": "GET /api/v1/tickets 200",
+                        "path": "::tickets-list::GET /api/v1/tickets 200",
+                        "id": "f3923e53f0d0b84d9abc8518d0ff0761",
+                        "passes": 815
+                    }
+                },
+                "name": "tickets-list",
+                "path": "::tickets-list",
+                "id": "3beb2cc0bd29f95e63451872feb5ffdf",
+                "groups": {}
+            },
+            "ticket-detail-and-events": {
+                "name": "ticket-detail-and-events",
+                "path": "::ticket-detail-and-events",
+                "id": "9752b8873bccf4559ccaed4abfed2e47",
+                "groups": {},
+                "checks": {
+                    "GET /api/v1/tickets/:id 200": {
+                        "name": "GET /api/v1/tickets/:id 200",
+                        "path": "::ticket-detail-and-events::GET /api/v1/tickets/:id 200",
+                        "id": "d66a77d73ec3e93acaf98853725b5045",
+                        "passes": 815,
+                        "fails": 0
+                    },
+                    "GET /api/v1/tickets/:id/events 200": {
+                        "path": "::ticket-detail-and-events::GET /api/v1/tickets/:id/events 200",
+                        "id": "5c59ee8479da153e7c1fb8eba58fbb0f",
+                        "passes": 815,
+                        "fails": 0,
+                        "name": "GET /api/v1/tickets/:id/events 200"
+                    }
+                }
+            }
+        },
+        "checks": {}
+    },
+    "metrics": {
+        "http_req_tls_handshaking": {
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "avg": 0
+        },
+        "checks": {
+            "passes": 4077,
+            "fails": 0,
+            "value": 1
+        },
+        "http_reqs": {
+            "count": 4076,
+            "rate": 44.92503951185523
+        },
+        "http_req_duration": {
+            "p(90)": 1647.9017785,
+            "p(95)": 2152.174932,
+            "avg": 610.7898608012757,
+            "min": 2.12396,
+            "med": 343.7383135,
+            "max": 4039.34707
+        },
+        "vus": {
+            "value": 5,
+            "min": 1,
+            "max": 50
+        },
+        "deskops_health_duration_ms": {
+            "avg": 69.6111718539878,
+            "min": 2.12396,
+            "med": 61.9621,
+            "max": 322.097954,
+            "p(90)": 140.56322600000001,
+            "p(95)": 170.46259699999996,
+            "thresholds": {
+                "p(95)<150": true
+            }
+        },
+        "http_req_sending": {
+            "med": 0.0265415,
+            "max": 14.121895,
+            "p(90)": 0.0627685,
+            "p(95)": 0.08856175,
+            "avg": 0.05940138469087336,
+            "min": 0.006717
+        },
+        "http_req_duration{expected_response:true}": {
+            "p(90)": 1647.9017785,
+            "p(95)": 2152.174932,
+            "avg": 610.7898608012757,
+            "min": 2.12396,
+            "med": 343.7383135,
+            "max": 4039.34707
+        },
+        "group_duration": {
+            "max": 4588.23181,
+            "p(90)": 2080.235267,
+            "p(95)": 2705.2947595499973,
+            "avg": 768.2145620831321,
+            "min": 2.285301,
+            "med": 318.956332
+        },
+        "deskops_ticket_list_duration_ms": {
+            "min": 49.042429,
+            "med": 987.702134,
+            "max": 4039.34707,
+            "p(90)": 2150.358536,
+            "p(95)": 2507.632405,
+            "avg": 1118.6595966895704,
+            "thresholds": {
+                "p(95)<300": true
+            }
+        },
+        "http_req_blocked": {
+            "max": 96.976005,
+            "p(90)": 0.0137105,
+            "p(95)": 0.02184175,
+            "avg": 0.2012896690382731,
+            "min": 0.002205,
+            "med": 0.0085095
+        },
+        "data_sent": {
+            "count": 1862478,
+            "rate": 20527.94350833197
+        },
+        "deskops_api_errors": {
+            "passes": 0,
+            "fails": 4075,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        },
+        "http_req_connecting": {
+            "p(95)": 0,
+            "avg": 0.1799557225220805,
+            "min": 0,
+            "med": 0,
+            "max": 96.84973,
+            "p(90)": 0
+        },
+        "data_received": {
+            "count": 366990406,
+            "rate": 4044911.30765991
+        },
+        "http_req_failed": {
+            "passes": 0,
+            "fails": 4076,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0
+        },
+        "http_req_receiving": {
+            "avg": 32.84284213886171,
+            "min": 0.032429,
+            "med": 0.15917399999999998,
+            "max": 2275.490632,
+            "p(90)": 93.3877225,
+            "p(95)": 148.50687000000002
+        },
+        "iteration_duration": {
+            "p(95)": 5636.6491233,
+            "avg": 3574.5205498441733,
+            "min": 596.809626,
+            "med": 4115.066777,
+            "max": 5790.375842,
+            "p(90)": 5290.793335400001
+        },
+        "deskops_ticket_detail_duration_ms": {
+            "min": 10.343228,
+            "med": 934.593026,
+            "max": 3667.474161,
+            "p(90)": 2274.148951,
+            "p(95)": 2594.6176929,
+            "avg": 1065.0836882687113,
+            "thresholds": {
+                "p(95)<300": true
+            }
+        },
+        "deskops_org_duration_ms": {
+            "p(95)": 870.2791435999992,
+            "avg": 298.4682227190181,
+            "min": 5.524777,
+            "med": 235.435877,
+            "max": 3004.803184,
+            "p(90)": 590.3518272,
+            "thresholds": {
+                "p(95)<300": true
+            }
+        },
+        "http_req_waiting": {
+            "p(95)": 2004.3772595,
+            "avg": 577.8876172777242,
+            "min": 2.016827,
+            "med": 325.80161599999997,
+            "max": 3667.303195,
+            "p(90)": 1570.057661
+        },
+        "iterations": {
+            "count": 815,
+            "rate": 8.982803533405793
+        },
+        "vus_max": {
+            "value": 50,
+            "min": 50,
+            "max": 50
+        }
+    }
+}

@@ -10,7 +10,10 @@ export function errorHandler(
   console.error(`[Error] ${req.method} ${req.path}:`, err.message || err);
 
   const statusCode = err.statusCode || 500;
-  const message = err.message || "Internal server error";
+  const isProdServerError = process.env.NODE_ENV === "production" && statusCode >= 500;
+  const message = isProdServerError
+    ? "Internal server error"
+    : err.message || "Internal server error";
 
   return sendError(res, message, statusCode);
 }

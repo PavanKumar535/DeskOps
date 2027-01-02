@@ -1,7 +1,7 @@
 # DeskOps v2.0.0 – Testing & Quality Verification Report
 
 **Date:** 2 January 2027  
-**Branch Verified:** `main` (`f2f4f6e` — PR `#22`: `fix: complete SLA pause resume and UI regressions`)  
+**Baseline `main` Commit:** `f2f4f6e` (PR `#22`: `fix: complete SLA pause resume and UI regressions`)  
 **Working Branch:** `chore/devops-v2-release-readiness`  
 **Prepared By:** DevOps Engineer (Release & QA Automation)  
 **Repository:** https://github.com/PavanKumar535/DeskOps  
@@ -14,84 +14,72 @@
 |---|---|
 | **Workflow** | `DeskOps CI` (`.github/workflows/ci.yml`) |
 | **Run ID** | `53144599637` |
-| **Commit** | `f2f4f6e` (`Merge pull request #22 from PavanKumar535/feature/sla-pause-resume`) |
-| **Timestamp** | `2027-01-01T13:23:47Z` |
+| **Commit** | `f2f4f6e` |
 | **Overall Conclusion** | **`SUCCESS` (4/4 jobs passed)** |
 
-| CI Job | Status | Conclusion | Key Steps Verified |
-|---|---|---|---|
-| **Frontend Build** | `completed` | `success` | `npm ci`, `npm run build` |
-| **Backend Build & Test** | `completed` | `success` | PostgreSQL 16 + Redis 7 services, `prisma generate`, `prisma migrate deploy`, `npm test`, `npm run build` |
-| **Docker Image Build** | `completed` | `success` | `docker build -t deskops-backend ./backend`, `docker build -t deskops-frontend ./frontend` |
-| **Playwright End-to-End Tests** | `completed` | `success` | DB migrate + seed, Playwright Chromium install, live backend/frontend startup, `npm run test:e2e`, report upload |
+| CI Job | Status | Conclusion |
+|---|---|---|
+| **Frontend Build** | `completed` | `success` |
+| **Backend Build & Test** | `completed` | `success` |
+| **Docker Image Build** | `completed` | `success` |
+| **Playwright End-to-End Tests** | `completed` | `success` |
 
-> **CI Pipeline Observation:** `.github/workflows/ci.yml` does **not** currently include an ESLint step (`frontend: npm run lint`) or an explicit `prisma validate` step. Both were executed manually and passed locally below.
-
----
-
-## 2. Local Automated Test & Build Results
-
-### 2.1 Static Validation & Builds
-
-| Check | Directory | Command | Exit Code | Result |
-|---|---|---|---:|---|
-| **Prisma Schema Validation** | `backend/` | `npx prisma validate` | `0` | Valid (`prisma\schema.prisma`) |
-| **Prisma Client Generation** | `backend/` | `npm run db:generate` | `0` | Generated Prisma Client `7.10.1` |
-| **Backend TypeScript Build** | `backend/` | `npm run build` (`tsc`) | `0` | Clean compilation to `dist/` |
-| **Frontend Production Build** | `frontend/` | `npm run build` (`tsc -b && vite build`) | `0` | Built in `673ms` (`dist/assets/index-1FqhjG4r.js` `365.74 kB`, CSS `83.33 kB`) |
-| **Frontend ESLint** | `frontend/` | `npm run lint` (`eslint .`) | `0` | Zero errors or warnings |
-
-> Note: Prior to running `npm run db:generate`, `backend npm run build` initially failed because the local generated Prisma client predated the merged PR `#21` (`Holiday`, `ShutdownWindow`, and `Property` business hours columns). After `npm run db:generate`, compilation succeeded cleanly with exit code `0`.
-
-### 2.2 Backend Unit Test Suite (Executed Locally — No DB/Redis Required)
-
-Command (from `backend/`):
-```powershell
-npx vitest run tests/coppergateStoreAccessRule.test.ts tests/ticketStateMachine.test.ts tests/sla/businessHours.test.ts tests/slaJobs.test.ts tests/assignment.test.ts tests/docs.test.ts
-```
-
-Result: **Exit Code `0` — 6 test files passed (6), 79 tests passed (79), 0 failed** (`Duration: 8.02s`).
-
-| Test File | Tests | Status | Scope |
-|---|---:|---|---|
-| `tests/coppergateStoreAccessRule.test.ts` *(new dedicated client rule file)* | 12 | **PASSED** | FR-1.08 Coppergate Retail Services: `getUserStoreId`, Store Manager listing/read/event/close/create/SLA scoping, Head Office multi-store access & cross-org `404`, Resident/Technician close `403`, unassigned manager `403` |
-| `tests/ticketStateMachine.test.ts` | 13 | **PASSED** | Valid/invalid status transitions & reopen window |
-| `tests/sla/businessHours.test.ts` | 12 | **PASSED** | Weekends, holidays, shutdown windows, overnight continuation, DST (`America/New_York`), minute precision, pause/resume |
-| `tests/slaJobs.test.ts` | 25 | **PASSED** | Delayed 75% warning & 100% escalation scheduling, idempotency, stale-version guards, pause/resume, terminal state rejection, concurrency |
-| `tests/assignment.test.ts` | 14 | **PASSED** | Round-robin & least-loaded team auto-assignment strategies |
-| `tests/docs.test.ts` | 3 | **PASSED** | `/docs`, `/openapi.json`, `/docs/json`, route-scoped CSP |
-
-### 2.3 Integration & E2E Suites (PostgreSQL / Redis Required)
-
-The following suites require running PostgreSQL + Redis instances. In this local workstation, `Docker Desktop Service` (`com.docker.service`) is stopped and no native PostgreSQL/Redis services are installed, so they were **verified via GitHub Actions CI run `53144599637`** (`success`) rather than re-run locally:
-
-- `backend/tests/api.test.ts`
-- `backend/tests/assignmentIntegration.test.ts`
-- `backend/tests/businessCalendar.api.test.ts`
-- `backend/tests/comment.test.ts`
-- `backend/tests/crossTenantIsolation.test.ts`
-- `backend/tests/organisation.test.ts`
-- `backend/tests/seedStaging.test.ts`
-- `backend/tests/slaIntegration.test.ts`
-- `backend/tests/ticketLifecycle.test.ts`
-- `backend/tests/ticketMerge.test.ts`
-- `frontend/tests/e2e/*.spec.ts` (Playwright E2E — passed in CI job `Playwright End-to-End Tests`)
+> Note: `.github/workflows/ci.yml` does not currently include `frontend: npm run lint` or an explicit `prisma validate` step. Both passed locally below.
 
 ---
 
-## 3. Client-Specific Rule Test Notes (FR-1.08 vs FR-2.08)
+## 2. Local Docker Infrastructure Verification
 
-- **FR-1.08 (Coppergate Retail Services — documented in `docs/technical-design.md` Section 3.3):**
-  > "Each ticket belongs to one physical store, and Store Managers can view and close tickets only for their assigned store, while Head Office users can view and close tickets across all stores within their organisation."
-  - Dedicated test file created: `backend/tests/coppergateStoreAccessRule.test.ts` (**12/12 passed**).
-  - Because FR-1.08 was already implemented on `main` (`backend/src/services/ticket.service.ts`), tests passed on the first run; no unnecessary changes were made to RBAC, tenant isolation, or ticketing logic.
-- **FR-2.08 (Phase 2 client-specific rule from LogicVeda Team Workspace — "Your client"):**
-  - **BLOCKED:** LogicVeda Team Workspace is inaccessible from this environment (no authenticated browser session). The rule text and test cannot be finalised until verified in Team Workspace.
+- `deskops-postgres` (`postgres:16`, `:5433 -> 5432`): **healthy** (`pg_isready` accepting connections)
+- `deskops-redis` (`redis:7-alpine`, `:6379 -> 6379`): **healthy** (`PONG`)
+- `deskops-backend` (rebuilt with security hardening fixes, `:5001 -> 5000`): **healthy** (`/health` `200`, `/ready` `200`, `/health/db` `200`, `/health/worker` `200` with `workerModeEnabled: true`, `redis.connected: true`, `slaWorker.running: true`)
+- `deskops-frontend` (`:5173 -> 5173`): **`200 OK`**
+- Applied `3` pending additive Prisma migrations cleanly (`prisma migrate deploy` — all `12` migrations up to date; zero volumes deleted or data reset):
+  - `20261218104707_add_holidays_and_shutdown_windows`
+  - `20261223120000_add_property_business_hours`
+  - `20261223160000_restore_user_invitation_revocation_index`
+- `npm run seed`: **PASSED** (`Exit Code 0`)
 
 ---
 
-## 4. Known Test & Coverage Gaps
+## 3. Full Automated Test & Build Results (Executed Locally)
 
-1. Code coverage reporting (NFR-10 targets 70% service coverage) is not currently configured as a CI gate in `backend/package.json` or `.github/workflows/ci.yml`.
-2. Automated tests for unimplemented Phase 2 requirements (`FR-2.04` JSON routing rules, `FR-2.05` dry-run tester, `FR-2.07` satisfaction survey signed single-use token, `FR-2.08` Team Workspace rule, `CR-2` 22:00–07:00 on-call paging) do not yet exist because those features are not present on `main`.
-3. `backend/src/docs/openapi.json` version field still reports `"1.0.0"`.
+| Check | Command | Result |
+|---|---|---|
+| **Prisma Schema Validation** | `backend`: `npx prisma validate` | **PASS** (`Exit Code 0`) |
+| **Prisma Client Generation** | `backend`: `npm run db:generate` | **PASS** (`7.10.1`, `Exit Code 0`) |
+| **Backend Build** | `backend`: `npm run build` | **PASS** (`Exit Code 0`) |
+| **Frontend Build** | `frontend`: `npm run build` | **PASS** (`1.16s`, `Exit Code 0`) |
+| **Frontend ESLint** | `frontend`: `npm run lint` | **PASS** (`Exit Code 0`) |
+| **Full Backend Suite (DB + Redis)** | `backend`: `npm test` (`vitest run --no-file-parallelism`) | **PASS — 16/16 files, 190/190 tests** (`63.25s`, `Exit Code 0`) |
+| **Live Worker Recovery (`SIGKILL`)** | `backend`: `node scripts/verify-worker-recovery.mjs` | **PASS** (Run 1 `active:1` + Run 2 isolated worker — `Exit Code 0`) |
+| **k6 50-VU Load Test** | `grafana/k6:latest` (`deskops-load-test.js`) | **0.00% errors / 4,077 checks passed; latency thresholds FAILED (`K6_EXIT=99`)** — unpaginated `GET /api/v1/tickets` |
+| **OWASP ZAP Baseline (Backend)** | `ghcr.io/zaproxy/zaproxy:stable` (`:5001/docs`) | **PASS: 61 · WARN: 7 · FAIL: 0** |
+| **OWASP ZAP Baseline (Frontend)** | `ghcr.io/zaproxy/zaproxy:stable` (`:5173/`) | **PASS: 60 · WARN: 8 · FAIL: 0** |
+
+### Breakdown of All 16 Backend Test Files (`190 / 190 Passed`)
+| Test File | Tests | Status |
+|---|---:|---|
+| `tests/assignmentIntegration.test.ts` | 4 | **PASS** |
+| `tests/ticketLifecycle.test.ts` *(includes 20-req concurrency + FR-1.08)* | 30 | **PASS** |
+| `tests/api.test.ts` | 30 | **PASS** |
+| `tests/slaIntegration.test.ts` *(live BullMQ delayed warning/escalation)* | 4 | **PASS** |
+| `tests/organisation.test.ts` | 13 | **PASS** |
+| `tests/crossTenantIsolation.test.ts` | 17 | **PASS** |
+| `tests/ticketMerge.test.ts` | 2 | **PASS** |
+| `tests/sla/businessHours.test.ts` | 12 | **PASS** |
+| `tests/slaJobs.test.ts` | 25 | **PASS** |
+| `tests/docs.test.ts` | 3 | **PASS** |
+| `tests/assignment.test.ts` | 14 | **PASS** |
+| `tests/coppergateStoreAccessRule.test.ts` *(new dedicated FR-1.08 suite)* | 12 | **PASS** |
+| `tests/businessCalendar.api.test.ts` | 4 | **PASS** |
+| `tests/ticketStateMachine.test.ts` | 13 | **PASS** |
+| `tests/seedStaging.test.ts` | 2 | **PASS** |
+| `tests/comment.test.ts` | 5 | **PASS** |
+
+---
+
+## 4. Client-Specific Rule Status (`FR-1.08` vs `FR-2.08`)
+
+- **FR-1.08 (Phase 1 — Coppergate Retail Services):** Verified and covered by dedicated file [`backend/tests/coppergateStoreAccessRule.test.ts`](../../backend/tests/coppergateStoreAccessRule.test.ts) (`12/12` passed) and `ticketLifecycle.test.ts`.
+- **FR-2.08 (Phase 2 — LogicVeda Team Workspace → `"Your client"`):** **BLOCKED.** Authenticated Team Workspace access is unavailable in this environment; no Phase 2 rule was invented and `FR-1.08` is NOT substituted for `FR-2.08`.

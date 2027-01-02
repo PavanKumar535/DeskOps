@@ -18,11 +18,17 @@ const app = express();
 app.use(helmet());
 
 // CORS configuration
-const corsOrigin = process.env.CORS_ORIGIN || "*";
+const corsOrigin = (process.env.CORS_ORIGIN || "*").trim();
+const isWildcardCors = corsOrigin === "*";
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || corsOrigin === "*") return callback(null, true);
+      if (!origin || isWildcardCors) {
+        if (isWildcardCors && process.env.NODE_ENV === "production") {
+          return callback(null, false);
+        }
+        return callback(null, true);
+      }
       const allowedList = corsOrigin.split(",").map((o) => o.trim().replace(/\/$/, ""));
       const isAllowed = allowedList.some((allowed) => {
         const withProtocol = allowed.startsWith("http") ? allowed : `https://${allowed}`;
@@ -31,7 +37,7 @@ app.use(
       if (isAllowed) return callback(null, true);
       return callback(new Error(`CORS blocked for origin: ${origin}`));
     },
-    credentials: true,
+    credentials: !isWildcardCors,
   })
 );
 

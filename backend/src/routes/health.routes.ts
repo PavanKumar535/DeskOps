@@ -27,7 +27,8 @@ router.get("/health/db", async (req, res) => {
     await prisma.$queryRaw`SELECT 1`;
     return sendSuccess(res, { connected: true }, "PostgreSQL database connected successfully");
   } catch (error: any) {
-    return sendError(res, "Database connection failed", 500, error.message);
+    console.error("[Health/DB] Database connectivity check failed:", error?.message || "Unknown error");
+    return sendError(res, "Database connection failed", 500);
   }
 });
 

@@ -1,15 +1,14 @@
 # DeskOps – Release Notes (`v2.0.0` Release Candidate)
 
 ## 1. Release Version & Baseline
-- **Target Release:** `v2.0.0` (**Candidate — Tag Held Pending Release Gates**)
+- **Target Release:** `v2.0.0` (**Candidate — Tag Held Pending Mandatory Release Gates**)
 - **Previous Release:** `v1.0.0` (`175dd9f69ebd724c1f408ee3fbe1230e91c034b6`)
 - **Current `main` Baseline:** `f2f4f6e` (`Merge pull request #22 from PavanKumar535/feature/sla-pause-resume`)
 - **GitHub Actions CI (`main`):** Run `#53144599637` — **`SUCCESS`** (4/4 jobs passed)
-- **Working Branch for Release Docs & DevOps Artifacts:** `chore/devops-v2-release-readiness`
-- **Prepared By:** DevOps Engineer (Release, QA Automation & Platform Delivery)
+- **DevOps Working Branch:** `chore/devops-v2-release-readiness`
 - **Submission Deadline:** 7 January 2027, 11:59 PM IST
 
-> See [`CHANGELOG.md`](./CHANGELOG.md) for the chronological list of changes and [`docs/devops/release-checklist.md`](./docs/devops/release-checklist.md) for remaining pre-tag gates.
+> See [`CHANGELOG.md`](./CHANGELOG.md) and [`docs/devops/release-checklist.md`](./docs/devops/release-checklist.md).
 
 ---
 
@@ -17,82 +16,80 @@
 
 | Feature / PR | Summary | Requirement |
 |---|---|---|
-| **SLA Delayed Jobs** (PRs `#15`, `#18`) | BullMQ `ticket-sla` queue/worker scheduling 75% warning & 100% escalation jobs with deterministic IDs, versioned rescheduling, optimistic concurrency (`slaVersion`), retries with exponential backoff, and graceful shutdown | `FR-2.03` |
-| **SLA Pause & Resume + Manual Deadline API** (PR `#22`) | Pauses SLA clock when entering `ON_HOLD`, shifts remaining time on resume, and adds `PATCH /api/v1/tickets/:id/sla` with tenant & FR-1.08 store scoping | `FR-2.02` |
-| **Business Hours Calendar & Holidays** (PR `#21`) | `Holiday` & `ShutdownWindow` Prisma models, `/api/v1/business-calendar` CRUD APIs, timezone/DST-aware SLA calculation, and `BusinessCalendar.tsx` UI | `FR-2.01` *(partial)* |
-| **Team Auto-Assignment** (PR `#19`) | `Team` & `TeamMember` models with `ROUND_ROBIN` and `LEAST_LOADED` technician assignment strategies and availability flags | `FR-2.06` |
-| **Organisation Management** (PR `#20`) | Unique `ORG-...` business codes, `GET`/`PATCH /api/v1/organisation`, audit logs, `npm run org:provision` CLI, and `OrganisationManagement.tsx` UI | Platform / Tenancy |
-| **Worker Health & Staging Foundations** (PRs `#16`, `#17`) | `GET /health/worker` Redis/SLA worker readiness probe, distributed Redis rate limiting fallback, and staging test logins | `NFR-06`, `NFR-07` |
-| **Phase 1 Known Issues Fixes** (PR `#12`) | Prevented reopening merged duplicate tickets (`ISS-05`), fixed `TicketDetail` Socket.IO race (`ISS-06`), updated stale release checklist reference (`ISS-07`) | Stability |
+| **SLA Delayed Jobs** (PRs `#15`, `#18`) | BullMQ `ticket-sla` queue/worker scheduling 75% warning & 100% escalation jobs with versioned invalidation, retries with exponential backoff, and graceful shutdown | `FR-2.03` |
+| **SLA Pause & Resume + Manual Deadline API** (PR `#22`) | Pauses SLA clock on `ON_HOLD`, restores remaining time on resume, adds `PATCH /api/v1/tickets/:id/sla` | `FR-2.02` |
+| **Business Hours Calendar & Holidays** (PR `#21`) | `Holiday` & `ShutdownWindow` models, `/api/v1/business-calendar` CRUD, timezone/DST-aware calculation, `BusinessCalendar.tsx` | `FR-2.01` *(partial)* |
+| **Team Auto-Assignment** (PR `#19`) | `Team` & `TeamMember` models with `ROUND_ROBIN` & `LEAST_LOADED` strategies | `FR-2.06` |
+| **Organisation Management** (PR `#20`) | Unique `ORG-...` codes, `GET`/`PATCH /api/v1/organisation`, audit logs, `npm run org:provision`, UI | Platform / Tenancy |
+| **Worker Health & Staging Foundations** (PRs `#16`, `#17`) | `GET /health/worker`, Redis-backed rate limiting fallback, staging test logins | `NFR-06`, `NFR-07` |
+| **Phase 1 Stability Fixes** (PR `#12`) | Merge reopen guard (`ISS-05`), `TicketDetail` Socket.IO race fix (`ISS-06`), checklist doc fix (`ISS-07`) | Stability |
+| **DevOps Security Hardening** *(this branch)* | Sanitized `/health/db` error response, suppressed prod `500` raw error messages, tightened wildcard `CORS_ORIGIN` + `credentials`, added Render frontend security headers | `NFR-07` |
 
 ---
 
-## 3. Client-Specific Rule Status (`FR-1.08` & `FR-2.08`)
-- **FR-1.08 (Coppergate Retail Services — Verified & Implemented):**
+## 3. Client-Specific Rule Changes (`FR-1.08` & `FR-2.08`)
+- **FR-1.08 (Phase 1 — Coppergate Retail Services, verified & implemented):**
   > *"Each ticket belongs to one physical store, and Store Managers can view and close tickets only for their assigned store, while Head Office users can view and close tickets across all stores within their organisation."*
-  - Source: [`docs/technical-design.md`](./docs/technical-design.md) Section 3.3.
-  - Dedicated automated test suite added: [`backend/tests/coppergateStoreAccessRule.test.ts`](./backend/tests/coppergateStoreAccessRule.test.ts) (**12/12 passed**).
-  - No unnecessary changes made to existing RBAC, tenant isolation, or ticket logic.
-- **FR-2.08 (Phase 2 Client-Specific Rule):**
-  - **BLOCKED:** LogicVeda Team Workspace (`"Your client"`) is inaccessible from this environment. The Phase 2 client rule must be read, documented in one sentence, and covered by an automated test once authenticated access is available.
+  - Dedicated suite added: [`backend/tests/coppergateStoreAccessRule.test.ts`](./backend/tests/coppergateStoreAccessRule.test.ts) (**12/12 passed**).
+- **FR-2.08 (Phase 2 — LogicVeda Team Workspace → `"Your client"`):**
+  - **BLOCKED:** Authenticated Team Workspace access is unavailable in this environment. Do not substitute `FR-1.08` for `FR-2.08`.
 
 ---
 
-## 4. Testing Results Summary
+## 4. Testing Results
 Full report: [`docs/devops/testing-report.md`](./docs/devops/testing-report.md)
-- **GitHub Actions CI (`main` `f2f4f6e`, run `#53144599637`):** `Frontend Build` ✅, `Backend Build & Test` ✅, `Docker Image Build` ✅, `Playwright End-to-End Tests` ✅.
-- **Local Static Validation & Builds:** `prisma validate` ✅, `prisma generate` ✅, `backend npm run build` ✅, `frontend npm run build` ✅ (`673ms`), `frontend npm run lint` ✅.
-- **Local Unit Tests (No DB/Redis required):** **6/6 files, 79/79 tests PASSED** (including `coppergateStoreAccessRule.test.ts` 12/12, `slaJobs.test.ts` 25/25, `sla/businessHours.test.ts` 12/12, `assignment.test.ts` 14/14, `ticketStateMachine.test.ts` 13/13, `docs.test.ts` 3/3).
+- **GitHub Actions CI (`main` `f2f4f6e`, `#53144599637`):** `Frontend Build` ✅, `Backend Build & Test` ✅, `Docker Image Build` ✅, `Playwright E2E` ✅.
+- **Local Docker Compose Stack:** PostgreSQL 16 (`healthy`, `12/12` migrations applied, seeded), Redis 7 (`healthy`, `PONG`), rebuilt backend (`healthy`, `/ready` `200`, `/health/worker` `200`), frontend (`200`).
+- **Local Full Automated Suite:** **16/16 backend test files, 190/190 tests PASSED** (`63.25s`), `prisma validate` ✅, `backend build` ✅, `frontend build` ✅, `frontend lint` ✅.
 
 ---
 
-## 5. Worker Interruption & Recovery Results
+## 5. Worker Recovery Results
 Full report: [`docs/devops/worker-recovery-report.md`](./docs/devops/worker-recovery-report.md)
-- Unit-level atomic idempotency, tenant isolation, terminal-state rejection, and stale-version guards verified (**25/25 passed** in `slaJobs.test.ts`).
-- Live `SIGKILL` recovery verifier script created at [`backend/scripts/verify-worker-recovery.mjs`](./backend/scripts/verify-worker-recovery.mjs).
-- **Pending Live Execution:** Docker Desktop is stopped locally and staging `REDIS_URL` is currently unset (`workerModeEnabled: false`). Live Redis `SIGKILL` verification must be executed once Redis/PostgreSQL is available.
+- **PASS (Live `SIGKILL` against real Docker PostgreSQL + Redis/BullMQ):**
+  - Run 1 (mid-active `active: 1`): `activeTicketEscalated: true`, `escalationEventCount: 1`, `noDuplicateEscalations: true`, `resolvedTicketUnescalated: true`, `tenantIsolationPreserved: true`.
+  - Run 2 (isolated worker with `deskops-backend` stopped): Worker `#2` recovered all jobs, skipped `RESOLVED` (`ticket_terminal_status`) and spoofed cross-tenant (`ticket_not_found`) jobs, executed `warning` and `escalation` exactly once.
 
 ---
 
 ## 6. Performance Report (k6)
 - **Report Link:** [`docs/devops/k6-performance-report.md`](./docs/devops/k6-performance-report.md)
-- **k6 Test Script:** [`docs/devops/k6/deskops-load-test.js`](./docs/devops/k6/deskops-load-test.js)
-- **Actual Evidence:** Local non-DB HTTP smoke benchmark (1,200 requests, concurrency 20, **0.00% error rate**, `405.3–920.0 req/s`, P95 `28.43–95.76 ms`).
-- **Pending:** Full 50-VU DB-backed `k6` execution (requires `k6` CLI + running PostgreSQL/Redis).
+- **Real 50-VU `grafana/k6` Result (`http://host.docker.internal:5001`, 90s):**
+  - `4,076` requests (`44.93 req/s`), **`0.00%` HTTP failures**, **`4,077/4,077` checks passed (100%)**.
+  - **NFR-05 Latency Thresholds FAILED (`K6_EXIT=99`):** `/health` P95 `170.46ms`, `/organisation` P95 `870.27ms`, `/tickets` P95 `2.50s`, `/tickets/:id` P95 `2.59s`.
+  - **Root Cause:** `GET /api/v1/tickets` is unpaginated (`440,976 B` / `368` tickets per call, streaming **`367 MB`** in 90s). Cursor pagination (`NFR-04`) is required before v2.0.0 performance sign-off.
 
 ---
 
-## 7. Security Report (OWASP ZAP & Baseline Audit)
+## 7. Security Report (OWASP ZAP)
 - **Report Link:** [`docs/devops/zap-security-report.md`](./docs/devops/zap-security-report.md)
-- **Key Verified Findings:**
-  - Backend Helmet security headers present on both staging and local API (`HSTS`, `CSP`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`).
-  - `npm audit --omit=dev`: Backend **4** (`1 critical`: `cross-spawn`, `3 high`: `ws`, `mysql2` via Prisma CLI); Frontend **2** (`2 high`: `ws` via `engine.io-client`).
-  - Staging `/health/db` returned HTTP `500` disclosing internal DB hostname (`dpg-dbvvfkflk1mc73c002s0-a`).
-  - Staging frontend missing `CSP`, `X-Frame-Options`, `Referrer-Policy`, and `Permissions-Policy`.
-  - `app.ts` `CORS_ORIGIN` defaults to `"*"` with `credentials: true`; `errorHandler.ts` echoes raw `err.message` on `500`.
-- **Pending:** Automated OWASP ZAP Docker baseline scan (Docker Desktop stopped locally).
+- **Backend ZAP Baseline (`:5001/docs`):** **`PASS: 61 · WARN: 7 · FAIL: 0`** (warnings scoped to `/docs` Swagger UI CDN CSP/SRI).
+- **Frontend ZAP Baseline (`:5173/`):** **`PASS: 60 · WARN: 8 · FAIL: 0`** (header warnings addressed in `render.yaml` for Render deploys; CSP pending origin verification).
+- **Hardening Applied:** `/health/db` error leak removed, prod `500` error messages sanitized, wildcard CORS + credentials tightened, `render.yaml` security headers added, dev JWT redacted from `docs/devops/k6/summary.json`.
+- **Open Items:** `npm audit --omit=dev` (`4` backend: `cross-spawn` critical, `ws` high, `mysql2` high via Prisma CLI; `2` frontend: `ws` high).
 
 ---
 
-## 8. Known Limitations & Phase 2 Scope Gaps
-1. **Unimplemented Phase 2 PRD Requirements on `main`:** `FR-2.04` (JSON routing rules), `FR-2.05` (dry-run tester), `FR-2.07` (signed single-use satisfaction survey), `FR-2.08` (Team Workspace client rule), and `CR-2` (urgent 22:00–07:00 on-call paging).
-2. **Staging Infrastructure Degradation:** `deskops-staging-db` is unreachable (`503 /ready`, `500 /health/db`), and `REDIS_URL` is unset (`workerModeEnabled: false`).
-3. **Observability / DLQ:** No dead-letter queue admin view/replay endpoint (`NFR-06`) or Sentry/pino request-ID wiring (`NFR-08`) yet.
-4. **OpenAPI Version:** `backend/src/docs/openapi.json` still lists `"version": "1.0.0"`.
-5. **Phase 1 Deferred Items:** Concurrent CR-1 merge `SELECT ... FOR UPDATE` (`ISS-08`), inbound email `mergedIntoId` redirect (`ISS-09`), duplicate attachment transfer (`ISS-11`).
+## 8. Known Limitations & Remaining Release Gates
+1. `k6` NFR-05 P95 latency (`< 300ms` at 50 VUs) requires cursor pagination on `GET /api/v1/tickets` (`NFR-04`).
+2. `npm audit` vulnerabilities (`cross-spawn`, `ws`) require `npm audit fix` + CI verification.
+3. Unimplemented Phase 2 PRD items on `main`: `FR-2.04`, `FR-2.05`, `FR-2.07`, `FR-2.08` (Team Workspace blocked), `CR-2` (22:00–07:00 urgent paging).
+4. Staging Render PostgreSQL unreachable (`503 /ready`) and `REDIS_URL` unset (`workerModeEnabled: false`).
+5. No DLQ admin view/replay endpoint (`NFR-06`) or Sentry/pino request-ID wiring (`NFR-08`) yet.
+6. `backend/src/docs/openapi.json` version field still reads `"1.0.0"`.
 
 ---
 
 ## 9. Deployment Information
 Full report: [`docs/devops/deployment-report.md`](./docs/devops/deployment-report.md) | Rollback plan: [`docs/devops/rollback-plan.md`](./docs/devops/rollback-plan.md)
-- **Production URL:** **Not yet provisioned / BLOCKED** (no production services or Render credentials configured).
+- **Production URL:** **BLOCKED / Not provisioned**
 - **Staging Frontend:** `https://deskops-frontend-staging.onrender.com` (`200 OK`)
-- **Staging Backend:** `https://deskops-backend-staging.onrender.com` (`/health`: `200 OK`; `/ready`: `503`; `/health/worker`: `200` with Redis disabled)
+- **Staging Backend:** `https://deskops-backend-staging.onrender.com` (`/health`: `200`; `/ready`: `503`; `/health/worker`: `200` with Redis disabled)
 
 ---
 
 ## 10. Evidence-Backed Impact Estimate
-- **Database Schema Footprint:** `6` additive migrations since `v1.0.0` (zero destructive `DROP TABLE` / `TRUNCATE` / `DELETE` statements); all existing tenant UUIDs, tickets, and users preserved safely.
-- **Test Coverage Expansion:** Added `12` dedicated `FR-1.08` client-rule unit tests alongside existing `slaJobs.test.ts` (`25`), `sla/businessHours.test.ts` (`12`), `assignment.test.ts` (`14`), `ticketStateMachine.test.ts` (`13`), and `docs.test.ts` (`3`) — `79` fast local unit tests executing in `~8s` with zero external service dependency.
-- **Operational Readiness Impact:** Identified `2` critical staging outages (`DATABASE_URL` unreachable, `REDIS_URL` unset), `3` backend/frontend security hardening items, and `6` vulnerable npm advisory packages prior to tagging `v2.0.0`, preventing premature broken production submission.
-- **CR-2 Impact Estimate:** Because `CR-2` (22:00–07:00 urgent ticket on-call paging) is not yet implemented on `main`, a full effort estimate requires confirming the on-call roster schema and paging provider with the mentor before estimating final delivery.
+- **Schema Safety:** `12` total migrations (`6` additive since `v1.0.0`, zero destructive table drops/truncates); all applied cleanly against local Docker PostgreSQL without data loss.
+- **Test & Reliability Proof:** `190/190` backend tests passing locally against live PostgreSQL + Redis, plus live `SIGKILL` recovery passing (`0` lost, `0` duplicated escalations).
+- **Performance Impact Discovered:** Adding cursor pagination (`limit=25` vs `368` rows) cuts `GET /api/v1/tickets` payload size by **> 90%** (~`441 KB` → ~`30 KB`), directly targeting the `367 MB / 90s` event-loop saturation observed under 50 VUs.
+- **CR-2 Impact Estimate:** Pending mentor confirmation of on-call roster format and paging provider.
