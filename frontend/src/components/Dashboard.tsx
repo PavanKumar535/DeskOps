@@ -1,7 +1,14 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
-import type { User, Ticket, HealthStatus, TicketChangedEvent } from "../api";
+import type {
+  User,
+  Ticket,
+  TicketListResponse,
+  TicketPagination,
+  HealthStatus,
+  TicketChangedEvent,
+} from "../api";
 import { API_BASE, apiRequest, getErrorMessage } from "../api";
 import { TicketList } from "./tickets/TicketList";
 import { TicketDetail } from "./tickets/TicketDetail";
@@ -42,7 +49,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
 }) => {
   const [activeSection, setActiveSection] = useState(sectionFromHash);
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [pagination, setPagination] = useState<TicketPagination | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(ticketIdFromHash);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -89,8 +98,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
 
       try {
-        const res = await apiRequest<{ tickets: Ticket[] }>(
-          "/api/v1/tickets",
+        const res = await apiRequest<TicketListResponse>(
+          "/api/v1/tickets?limit=25",
           {},
           token
         );
@@ -99,6 +108,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         if (res.success && res.data) {
           setTickets(res.data.tickets);
+          setPagination(res.data.pagination ?? null);
           setError(null);
         } else if (showLoader) {
           setError(res.error || "Failed to load tenant tickets");
@@ -116,14 +126,47 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [token]
   );
 
+  const loadMoreTickets = useCallback(async () => {
+    if (!pagination?.hasMore || !pagination.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+
+    try {
+      const params = new URLSearchParams({
+        limit: String(pagination.limit || 25),
+        cursor: pagination.nextCursor,
+      });
+      const res = await apiRequest<TicketListResponse>(
+        `/api/v1/tickets?${params.toString()}`,
+        {},
+        token
+      );
+
+      if (res.success && res.data) {
+        const nextPageTickets = res.data.tickets;
+        setTickets((prev) => {
+          const seen = new Set(prev.map((t) => t.id));
+          return [...prev, ...nextPageTickets.filter((t) => !seen.has(t.id))];
+        });
+        setPagination(res.data.pagination ?? null);
+        setError(null);
+      } else {
+        setError(res.error || "Failed to load more tickets");
+      }
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Failed to load more tickets"));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [pagination, loadingMore, token]);
+
   useEffect(() => {
     let cancelled = false;
     const requestSeq = ++ticketsRequestSeqRef.current;
 
     const loadInitialTickets = async () => {
       try {
-        const res = await apiRequest<{ tickets: Ticket[] }>(
-          "/api/v1/tickets",
+        const res = await apiRequest<TicketListResponse>(
+          "/api/v1/tickets?limit=25",
           {},
           token
         );
@@ -132,6 +175,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         if (res.success && res.data) {
           setTickets(res.data.tickets);
+          setPagination(res.data.pagination ?? null);
           setError(null);
         } else {
           setError(res.error || "Failed to load tenant tickets");
@@ -464,6 +508,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <TicketList
               tickets={tickets}
               loading={loading}
+              loadingMore={loadingMore}
+              hasMore={Boolean(pagination?.hasMore)}
+              onLoadMore={() => void loadMoreTickets()}
               error={error}
               onRefresh={() => void fetchTickets(true)}
               onSelectTicket={(id) => {

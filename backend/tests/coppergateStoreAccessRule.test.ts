@@ -14,6 +14,7 @@ const {
   ticketEventFindManyMock,
   propertyFindFirstMock,
   unitFindFirstMock,
+  queryRawMock,
   syncTicketSlaJobsMock,
   getTicketSlaDisplayStateMock,
   txMock,
@@ -29,6 +30,7 @@ const {
   const ticketEventFindManyMock = vi.fn();
   const propertyFindFirstMock = vi.fn();
   const unitFindFirstMock = vi.fn();
+  const queryRawMock = vi.fn();
   const syncTicketSlaJobsMock = vi.fn();
   const getTicketSlaDisplayStateMock = vi.fn();
 
@@ -62,6 +64,7 @@ const {
     ticketEventFindManyMock,
     propertyFindFirstMock,
     unitFindFirstMock,
+    queryRawMock,
     syncTicketSlaJobsMock,
     getTicketSlaDisplayStateMock,
     txMock,
@@ -91,6 +94,7 @@ vi.mock("../src/lib/prisma", () => ({
     unit: {
       findFirst: unitFindFirstMock,
     },
+    $queryRaw: queryRawMock,
     $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock)),
   },
 }));
@@ -247,20 +251,40 @@ describe("FR-1.08 Coppergate Retail Services – Store Access & Closure Rule", (
     await expect(getUserStoreId(bristolManager.id, orgBId)).resolves.toBeNull();
   });
 
+  function makeListRow(overrides: Record<string, unknown> = {}) {
+    return {
+      ...makeTicket(overrides),
+      property_name: "Bristol Store",
+      property_address: "1 High St",
+      unit_unitNumber: "101",
+      team_name: null,
+      creator_name: residentUser.name,
+      creator_email: residentUser.email,
+      creator_role: residentUser.role,
+      assigned_name: technicianUser.name,
+      assigned_email: technicianUser.email,
+      assigned_role: technicianUser.role,
+      teamId: null,
+    };
+  }
+
   it("filters ticket listing strictly to the Store Manager's assigned store", async () => {
-    const bristolTicket = makeTicket();
-    ticketFindManyMock.mockResolvedValue([bristolTicket]);
+    const bristolRow = makeListRow();
+    queryRawMock.mockResolvedValueOnce([bristolRow]);
 
     const result = await getTickets(orgAId, bristolManager);
-    expect(result).toEqual([bristolTicket]);
-    expect(ticketFindManyMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          organisationId: orgAId,
-          propertyId: storeBristolId,
-        },
-      })
-    );
+    expect(result.tickets).toHaveLength(1);
+    expect(result.tickets[0].id).toBe(bristolRow.id);
+    expect(result.tickets[0].propertyId).toBe(storeBristolId);
+    expect(result.pagination).toEqual({
+      limit: 25,
+      hasMore: false,
+      nextCursor: null,
+    });
+    const sqlArg = queryRawMock.mock.calls[0][0];
+    expect(sqlArg.values).toContain(orgAId);
+    expect(sqlArg.values).toContain(storeBristolId);
+    expect(sqlArg.values).toContain(26);
   });
 
   it("denies ticket listing with 403 when a Store Manager has no assigned store", async () => {
@@ -268,18 +292,18 @@ describe("FR-1.08 Coppergate Retail Services – Store Access & Closure Rule", (
       statusCode: 403,
       message: "Forbidden: Store Manager is not assigned to a store",
     });
-    expect(ticketFindManyMock).not.toHaveBeenCalled();
+    expect(queryRawMock).not.toHaveBeenCalled();
   });
 
   it("allows Store Manager to view their own store's ticket and cloaks another store's ticket with 404", async () => {
     const ownTicket = makeTicket({ id: "t-bristol", propertyId: storeBristolId });
     const otherStoreTicket = makeTicket({ id: "t-oxford", propertyId: storeOxfordId, unitId: unitOxfordId });
 
-    ticketFindUniqueMock.mockResolvedValueOnce(ownTicket);
+    queryRawMock.mockResolvedValueOnce([ownTicket]);
     const retrieved = await getTicketById("t-bristol", orgAId, bristolManager);
     expect(retrieved.id).toBe("t-bristol");
 
-    ticketFindUniqueMock.mockResolvedValueOnce(otherStoreTicket);
+    queryRawMock.mockResolvedValueOnce([otherStoreTicket]);
     await expect(getTicketById("t-oxford", orgAId, bristolManager)).rejects.toMatchObject({
       statusCode: 404,
       message: "Ticket not found",
@@ -287,15 +311,18 @@ describe("FR-1.08 Coppergate Retail Services – Store Access & Closure Rule", (
   });
 
   it("cloaks another store's ticket event history with 404 for Store Managers", async () => {
-    ticketFindUniqueMock.mockResolvedValueOnce(
-      makeTicket({ id: "t-oxford", propertyId: storeOxfordId, unitId: unitOxfordId })
-    );
+    ticketFindUniqueMock.mockResolvedValueOnce({
+      id: "t-oxford",
+      propertyId: storeOxfordId,
+      createdById: residentUser.id,
+      assignedToId: technicianUser.id,
+    });
 
     await expect(getTicketEvents("t-oxford", orgAId, bristolManager)).rejects.toMatchObject({
       statusCode: 404,
       message: "Ticket not found",
     });
-    expect(ticketEventFindManyMock).not.toHaveBeenCalled();
+    expect(queryRawMock).not.toHaveBeenCalled();
   });
 
   it("allows Store Manager to close a RESOLVED ticket in their own store", async () => {
@@ -367,18 +394,17 @@ describe("FR-1.08 Coppergate Retail Services – Store Access & Closure Rule", (
   });
 
   it("allows Head Office (ORG_ADMIN) to view and close tickets across all stores within their organisation", async () => {
-    ticketFindManyMock.mockResolvedValueOnce([
-      makeTicket({ id: "t-bristol", propertyId: storeBristolId }),
-      makeTicket({ id: "t-oxford", propertyId: storeOxfordId }),
+    queryRawMock.mockResolvedValueOnce([
+      makeListRow({ id: "t-bristol", propertyId: storeBristolId }),
+      makeListRow({ id: "t-oxford", propertyId: storeOxfordId }),
     ]);
 
     const list = await getTickets(orgAId, headOfficeAdmin);
-    expect(list).toHaveLength(2);
-    expect(ticketFindManyMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { organisationId: orgAId },
-      })
-    );
+    expect(list.tickets).toHaveLength(2);
+    const sqlArg = queryRawMock.mock.calls[0][0];
+    expect(sqlArg.values).toContain(orgAId);
+    expect(sqlArg.values).not.toContain(storeBristolId);
+    expect(sqlArg.values).toContain(26);
 
     const oxfordResolved = makeTicket({
       id: "t-oxford",

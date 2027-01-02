@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { sendSuccess, sendError } from "../utils/apiResponse";
 import * as ticketService from "../services/ticket.service";
+import { listTicketsQuerySchema } from "../schemas/ticket.schema";
 import { TicketStatus, CommentVisibility } from "../generated/prisma/enums";
 import * as commentService from "../services/comment.service";
 import { emitTicketChanged } from "../socket";
@@ -38,7 +39,7 @@ export async function createTicketController(
   }
 }
 
-// 2. List tenant-scoped tickets
+// 2. List tenant-scoped tickets (cursor-paginated)
 export async function getTickets(
   req: Request,
   res: Response,
@@ -49,9 +50,26 @@ export async function getTickets(
       return sendError(res, "Authentication required", 401);
     }
 
-    const tickets = await ticketService.getTickets(req.tenantId, req.user);
-    return sendSuccess(res, { tickets });
-  } catch (err) {
+    const parsed = listTicketsQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      return sendError(
+        res,
+        firstIssue?.message || "Invalid query parameters",
+        400,
+      );
+    }
+
+    const { tickets, pagination } = await ticketService.getTickets(
+      req.tenantId,
+      req.user,
+      parsed.data,
+    );
+    return sendSuccess(res, { tickets, pagination });
+  } catch (err: any) {
+    if (err.statusCode) {
+      return sendError(res, err.message, err.statusCode);
+    }
     next(err);
   }
 }
